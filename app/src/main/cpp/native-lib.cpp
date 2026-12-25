@@ -148,6 +148,22 @@ void closeCore() {
     coreInitialized = false;
     if (core) dlclose(core);
     core = nullptr;
+    apiVersion = nullptr;
+    setEnvironment = nullptr;
+    setVideo = nullptr;
+    setAudio = nullptr;
+    setAudioBatch = nullptr;
+    setInputPoll = nullptr;
+    setInputState = nullptr;
+    initCore = nullptr;
+    deinitCore = nullptr;
+    getSystemInfo = nullptr;
+    loadGame = nullptr;
+    unloadGame = nullptr;
+    runFrame = nullptr;
+    serializeSize = nullptr;
+    serializeState = nullptr;
+    unserializeState = nullptr;
 }
 }
 
@@ -222,7 +238,8 @@ Java_com_nexus_emu_EmulatorBridge_nativeLoadGame(JNIEnv* env, jobject, jstring p
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_nexus_emu_EmulatorBridge_nativeRunFrame(JNIEnv*, jobject) {
-    if (core && gameLoaded && runFrame) runFrame();
+    std::lock_guard<std::mutex> lock(stateMutex);
+    if (core && coreInitialized && gameLoaded && runFrame) runFrame();
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -307,8 +324,8 @@ Java_com_nexus_emu_EmulatorBridge_nativeSetButton(JNIEnv*, jobject, jint button,
         RETRO_DEVICE_ID_JOYPAD_DOWN, RETRO_DEVICE_ID_JOYPAD_RIGHT,
         RETRO_DEVICE_ID_JOYPAD_SELECT, RETRO_DEVICE_ID_JOYPAD_START,
         RETRO_DEVICE_ID_JOYPAD_L, RETRO_DEVICE_ID_JOYPAD_L2,
-        RETRO_DEVICE_ID_JOYPAD_X, RETRO_DEVICE_ID_JOYPAD_A,
-        RETRO_DEVICE_ID_JOYPAD_B, RETRO_DEVICE_ID_JOYPAD_Y,
+        RETRO_DEVICE_ID_JOYPAD_Y, RETRO_DEVICE_ID_JOYPAD_B,
+        RETRO_DEVICE_ID_JOYPAD_A, RETRO_DEVICE_ID_JOYPAD_X,
         RETRO_DEVICE_ID_JOYPAD_R, RETRO_DEVICE_ID_JOYPAD_R2
     };
     if (button < 0 || button >= 14) return;
