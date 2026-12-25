@@ -96,6 +96,11 @@ std::atomic<unsigned> lastVideoWidth{0}, lastVideoHeight{0}, lastVideoPitch{0};
 std::atomic<int> lastWindowWidth{0}, lastWindowHeight{0}, lastWindowFormat{0}, geometryResult{999};
 std::atomic<uint32_t> firstPixelSample{0}, centerPixelSample{0}, lastPixelSample{0};
 std::atomic<uint64_t> nonBlackSourceFrames{0}, duplicateRedrawCount{0}, cachedFrameFailures{0};
+std::atomic<uint64_t> nonNullFrameCount{0}, changedFrameCount{0}, lastFrameHash{0};
+std::atomic<uint64_t> lastNonBlackPixels{0}, lastAverageLuma{0};
+std::atomic<unsigned> lastMaxLuma{0};
+uint64_t previousFrameHash = 0;
+bool hasPreviousFrameHash = false;
 std::vector<uint8_t> cachedFrame;
 size_t cachedPitch = 0;
 unsigned cachedWidth = 0, cachedHeight = 0;
@@ -317,14 +322,50 @@ void videoRefresh(const void* data, unsigned width, unsigned height, size_t pitc
     const uint32_t first = sample(0, 0);
     const uint32_t center = sample(width / 2, height / 2);
     const uint32_t last = sample(width - 1, height - 1);
+
+    // Inspect the complete source frame, not just three corner/center samples.
+    const auto* rawFrame = static_cast<const uint8_t*>(data);
+    const size_t frameBytes = pitch * static_cast<size_t>(height);
+    uint64_t hash = 1469598103934665603ull;
+    for (size_t i = 0; i < frameBytes; ++i) {
+        hash ^= rawFrame[i];
+        hash *= 1099511628211ull;
+    }
+    uint64_t nonBlackPixels = 0, lumaSum = 0;
+    unsigned maxLuma = 0;
+    for (unsigned y = 0; y < height; ++y) {
+        const uint8_t* row = rawFrame + static_cast<size_t>(y) * pitch;
+        for (unsigned x = 0; x < width; ++x) {
+            unsigned r=0, g=0, b=0;
+            if (pixelFormat == RETRO_PIXEL_FORMAT_RGB565) {
+                uint16_t px=0;
+                std::memcpy(&px, row + static_cast<size_t>(x)*2, 2);
+                r=((px>>11)&31)*255/31; g=((px>>5)&63)*255/63; b=(px&31)*255/31;
+            } else {
+                uint32_t px=0;
+                std::memcpy(&px, row + static_cast<size_t>(x)*4, 4);
+                r=(px>>16)&255; g=(px>>8)&255; b=px&255;
+            }
+            const unsigned luma=(77*r+150*g+29*b)>>8;
+            if (r>8 || g>8 || b>8) ++nonBlackPixels;
+            lumaSum += luma;
+            if (luma > maxLuma) maxLuma=luma;
+        }
+    }
+    ++nonNullFrameCount;
+    if (!hasPreviousFrameHash || hash != previousFrameHash) ++changedFrameCount;
+    previousFrameHash = hash;
+    hasPreviousFrameHash = true;
+    lastFrameHash.store(hash);
+    lastNonBlackPixels.store(nonBlackPixels);
+    lastAverageLuma.store(lumaSum / (static_cast<uint64_t>(width) * height));
+    lastMaxLuma.store(maxLuma);
     firstPixelSample.store(first);
     centerPixelSample.store(center);
     lastPixelSample.store(last);
     if (first || center || last) ++nonBlackSourceFrames;
 
-    const size_t frameBytes = pitch * static_cast<size_t>(height);
-    cachedFrame.assign(static_cast<const uint8_t*>(data),
-                       static_cast<const uint8_t*>(data) + frameBytes);
+    cachedFrame.assign(rawFrame, rawFrame + frameBytes);
     cachedPitch = pitch;
     cachedWidth = width;
     cachedHeight = height;
@@ -466,6 +507,12 @@ Java_com_nexus_emu_EmulatorBridge_nativeDiagnostics(JNIEnv* env, jobject) {
     out << "Duplicate frames redrawn: " << duplicateRedrawCount.load() << "\n";
     out << "Duplicate redraws without cached frame: " << cachedFrameFailures.load() << "\n";
     out << "Non-black source sample frames: " << nonBlackSourceFrames.load() << "\n";
+    out << "Non-null source frames: " << nonNullFrameCount.load() << "\n";
+    out << "Changed source frames: " << changedFrameCount.load() << "\n";
+    out << "Last source frame hash: " << std::hex << lastFrameHash.load() << std::dec << "\n";
+    out << "Last frame non-black pixels: " << lastNonBlackPixels.load() << "\n";
+    out << "Last frame average luma: " << lastAverageLuma.load() << "\n";
+    out << "Last frame maximum luma: " << lastMaxLuma.load() << "\n";
     out << "Hardware-frame callbacks: " << hwFrameCount.load() << "\n";
     out << "Callbacks without Surface: " << noWindowFrameCount.load() << "\n";
     out << "Zero-size frames: " << zeroSizeFrameCount.load() << "\n";
