@@ -5,6 +5,8 @@
 #include <cstring>
 #include <cstdint>
 #include <string>
+#include <fstream>
+#include <vector>
 #include <mutex>
 #include <atomic>
 #include "libretro.h"
@@ -33,6 +35,9 @@ using GetSystemInfoFn = void (*)(retro_system_info*);
 using LoadGameFn = bool (*)(const retro_game_info*);
 using UnloadGameFn = void (*)();
 using RunFrameFn = void (*)();
+using SerializeSizeFn = size_t (*)();
+using SerializeFn = bool (*)(void*, size_t);
+using UnserializeFn = bool (*)(const void*, size_t);
 
 ApiVersionFn apiVersion = nullptr;
 SetEnvironmentFn setEnvironment = nullptr;
@@ -47,6 +52,9 @@ GetSystemInfoFn getSystemInfo = nullptr;
 LoadGameFn loadGame = nullptr;
 UnloadGameFn unloadGame = nullptr;
 RunFrameFn runFrame = nullptr;
+SerializeSizeFn serializeSize = nullptr;
+SerializeFn serializeState = nullptr;
+UnserializeFn unserializeState = nullptr;
 bool environment(unsigned cmd, void* data) {
     switch (cmd) {
         case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT: {
@@ -160,7 +168,10 @@ Java_com_nexus_emu_EmulatorBridge_nativeLoadCore(JNIEnv* env, jobject, jstring p
         !symbol(getSystemInfo, "retro_get_system_info") ||
         !symbol(loadGame, "retro_load_game") ||
         !symbol(unloadGame, "retro_unload_game") ||
-        !symbol(runFrame, "retro_run")) { closeCore(); return JNI_FALSE; }
+        !symbol(runFrame, "retro_run") ||
+        !symbol(serializeSize, "retro_serialize_size") ||
+        !symbol(serializeState, "retro_serialize") ||
+        !symbol(unserializeState, "retro_unserialize")) { closeCore(); return JNI_FALSE; }
     if (apiVersion() != RETRO_API_VERSION) { lastError = "Libretro API version mismatch"; closeCore(); return JNI_FALSE; }
     setEnvironment(environment);
     setVideo(videoRefresh); setAudio(audioSample); setAudioBatch(audioBatch);
@@ -200,6 +211,67 @@ Java_com_nexus_emu_EmulatorBridge_nativeSetSurface(JNIEnv* env, jobject, jobject
     if (surface) windowHandle = ANativeWindow_fromSurface(env, surface);
 }
 
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_nexus_emu_EmulatorBridge_nativeSaveState(JNIEnv* env, jobject, jstring path) {
+    std::lock_guard<std::mutex> lock(stateMutex);
+    if (!core || !gameLoaded || !serializeSize || !serializeState) {
+        lastError = "Load a game before saving state";
+        return JNI_FALSE;
+    }
+    const size_t size = serializeSize();
+    if (size == 0 || size > 128u * 1024u * 1024u) {
+        lastError = "Core returned an invalid save-state size";
+        return JNI_FALSE;
+    }
+    std::vector<uint8_t> bytes(size);
+    if (!serializeState(bytes.data(), bytes.size())) {
+        lastError = "The core could not serialize this game";
+        return JNI_FALSE;
+    }
+    const char* rawPath = env->GetStringUTFChars(path, nullptr);
+    if (!rawPath) return JNI_FALSE;
+    std::string filePath(rawPath);
+    env->ReleaseStringUTFChars(path, rawPath);
+    std::ofstream out(filePath, std::ios::binary | std::ios::trunc);
+    if (!out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()))) {
+        lastError = "Could not write save-state file";
+        return JNI_FALSE;
+    }
+    lastError = "Save state saved";
+    return JNI_TRUE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_nexus_emu_EmulatorBridge_nativeLoadState(JNIEnv* env, jobject, jstring path) {
+    std::lock_guard<std::mutex> lock(stateMutex);
+    if (!core || !gameLoaded || !serializeSize || !unserializeState) {
+        lastError = "Load a game before loading a state";
+        return JNI_FALSE;
+    }
+    const char* rawPath = env->GetStringUTFChars(path, nullptr);
+    if (!rawPath) return JNI_FALSE;
+    std::string filePath(rawPath);
+    env->ReleaseStringUTFChars(path, rawPath);
+    std::ifstream in(filePath, std::ios::binary | std::ios::ate);
+    if (!in) { lastError = "Save-state file not found"; return JNI_FALSE; }
+    const auto end = in.tellg();
+    if (end <= 0 || static_cast<uint64_t>(end) > 128u * 1024u * 1024u) {
+        lastError = "Invalid save-state file size";
+        return JNI_FALSE;
+    }
+    std::vector<uint8_t> bytes(static_cast<size_t>(end));
+    in.seekg(0, std::ios::beg);
+    if (!in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()))) {
+        lastError = "Could not read save-state file";
+        return JNI_FALSE;
+    }
+    if (!unserializeState(bytes.data(), bytes.size())) {
+        lastError = "This save state is not compatible with the loaded game/core";
+        return JNI_FALSE;
+    }
+    lastError = "Save state loaded";
+    return JNI_TRUE;
+}
 extern "C" JNIEXPORT void JNICALL
 Java_com_nexus_emu_EmulatorBridge_nativeStop(JNIEnv*, jobject) {
     std::lock_guard<std::mutex> lock(stateMutex);
