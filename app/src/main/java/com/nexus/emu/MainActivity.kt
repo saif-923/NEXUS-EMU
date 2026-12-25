@@ -52,7 +52,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             setBackgroundColor(ink)
         }
         val brand = TextView(this).apply {
-            text = "NEXUS  /  PS1  •  BUILD 38"
+            text = "NEXUS  /  PS1  •  BUILD 39"
             textSize = 25f
             letterSpacing = .12f
             setTextColor(blue)
@@ -156,14 +156,25 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         val root = File(filesDir, "nexus").apply { mkdirs() }
         val system = File(root, "system").apply { mkdirs() }
         val saves = File(root, "saves").apply { mkdirs() }
-        val coreFile = File(applicationInfo.nativeLibraryDir, "libpcsx_rearmed_libretro.so")
-        if (!coreFile.exists()) {
-            status.text = "PCSX-ReARMed core is missing from this APK."
+        // Android may keep JNI libraries inside the APK when extractNativeLibs is disabled.
+        // dlopen() needs a real filesystem path, so extract the core asset into app-private storage.
+        val coreDir = File(root, "cores").apply { mkdirs() }
+        val coreFile = File(coreDir, "libpcsx_rearmed_libretro.so")
+        try {
+            assets.open("cores/libpcsx_rearmed_libretro.so").use { input ->
+                FileOutputStream(coreFile, false).use { output -> input.copyTo(output) }
+            }
+        } catch (e: Exception) {
+            status.text = "CORE ASSET EXTRACTION FAILED\n${e.javaClass.simpleName}: ${e.message}\nExpected: assets/cores/libpcsx_rearmed_libretro.so"
+            return
+        }
+        if (!coreFile.isFile || coreFile.length() < 100_000L) {
+            status.text = "CORE FILE INVALID\nPath: ${coreFile.absolutePath}\nSize: ${coreFile.length()} bytes"
             return
         }
         corePath = coreFile.absolutePath
         val loaded = EmulatorBridge.nativeLoadCore(coreFile.absolutePath, system.absolutePath, saves.absolutePath)
-        status.text = if (loaded) "CORE READY\n${EmulatorBridge.coreStatus()}\nImport a PS1 game you own." else "CORE ERROR\n${EmulatorBridge.coreStatus()}"
+        status.text = if (loaded) "CORE READY\n${EmulatorBridge.coreStatus()}\nImport a PS1 game you own." else "CORE ERROR\nPath: ${coreFile.absolutePath}\n${EmulatorBridge.coreStatus()}"
     }
 
     private fun chooseFile(code: Int) {
