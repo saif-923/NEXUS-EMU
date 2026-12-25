@@ -5,6 +5,10 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.content.Intent
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import android.net.Uri
 import android.graphics.Color
 import android.graphics.Typeface
@@ -48,7 +52,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             setBackgroundColor(ink)
         }
         val brand = TextView(this).apply {
-            text = "NEXUS  /  PS1  •  BUILD 34"
+            text = "NEXUS  /  PS1  •  BUILD 38"
             textSize = 25f
             letterSpacing = .12f
             setTextColor(blue)
@@ -117,6 +121,23 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         stateRow.addView(save, LinearLayout.LayoutParams(0, -2, 1f))
         stateRow.addView(load, LinearLayout.LayoutParams(0, -2, 1f))
         actions.addView(stateRow, LinearLayout.LayoutParams(-1, -2))
+        val diagnostic = actionButton("COPY DIAGNOSTICS")
+        diagnostic.setOnClickListener {
+            val root = File(filesDir, "nexus")
+            val system = File(root, "system")
+            val games = File(root, "games")
+            val report = buildString {
+                append(EmulatorBridge.nativeDiagnostics())
+                append("\\nBIOS FILES:\\n")
+                append(system.listFiles()?.joinToString("\\n") { "${it.name} (${it.length()} bytes)" } ?: "(none)")
+                append("\\nGAME FILES:\\n")
+                append(games.listFiles()?.joinToString("\\n") { "${it.name} (${it.length()} bytes)" } ?: "(none)")
+            }
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("NEXUS diagnostics", report))
+            Toast.makeText(this, "Diagnostic log copied. Paste it into ChatGPT.", Toast.LENGTH_LONG).show()
+        }
+        actions.addView(diagnostic, LinearLayout.LayoutParams(-1, -2))
         page.addView(actions, LinearLayout.LayoutParams(-1, -2))
 
         status = TextView(this).apply {
