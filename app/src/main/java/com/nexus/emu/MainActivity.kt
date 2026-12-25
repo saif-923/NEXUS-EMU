@@ -52,7 +52,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             setBackgroundColor(ink)
         }
         val brand = TextView(this).apply {
-            text = "NEXUS  /  PS1  •  BUILD 43"
+            text = "NEXUS  /  PS1  •  BUILD 44"
             textSize = 25f
             letterSpacing = .12f
             setTextColor(blue)
@@ -222,9 +222,13 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                 val loaded = reloadCore()
                 status.text = if (loaded) "BIOS HEADER CHECK PASSED\n${validBios.joinToString { it.name }}\nCore: ${EmulatorBridge.coreStatus()}" else "BIOS COPIED, CORE RELOAD FAILED\n${EmulatorBridge.coreStatus()}"
             } else {
-                val gameFile = copied.firstOrNull { it.extension.equals("cue", true) }
-                    ?: copied.firstOrNull { it.extension.equals("chd", true) }
-                    ?: copied.first()
+                // Prefer a CUE descriptor even when the user selected only its BIN.
+                // This prevents loading a raw track when a matching disc layout is available.
+                val selectedCue = copied.firstOrNull { it.extension.equals("cue", true) }
+                val selectedChd = copied.firstOrNull { it.extension.equals("chd", true) }
+                val selectedBin = copied.firstOrNull { it.extension.equals("bin", true) }
+                val matchingCue = selectedBin?.let { findMatchingCue(it) }
+                val gameFile = selectedCue ?: selectedChd ?: matchingCue ?: copied.first()
                 if (gameFile.extension.equals("cue", true)) {
                     val missing = cueTrackFilesMissing(gameFile)
                     if (missing.isNotEmpty()) {
@@ -235,7 +239,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                 }
                 val loaded = EmulatorBridge.nativeLoadGame(gameFile.absolutePath)
                 gameReady = loaded
-                status.text = if (loaded) "GAME LOADED\n${gameFile.name}\n${EmulatorBridge.coreStatus()}" else "GAME LOAD FAILED\n${EmulatorBridge.coreStatus()}\nImported: ${copied.joinToString { it.name }}"
+                status.text = if (loaded) "GAME LOADED\n${gameFile.name}\nDisc descriptor: ${if (gameFile.extension.equals("cue", true)) "CUE" else "not CUE"}\n${EmulatorBridge.coreStatus()}" else "GAME LOAD FAILED\n${EmulatorBridge.coreStatus()}\nImported: ${copied.joinToString { it.name }}"
             }
         } catch (e: Exception) {
             status.text = "IMPORT ERROR\n${e.message}"
@@ -272,6 +276,15 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             }
         } catch (_: Exception) {
             false
+        }
+    }
+
+    private fun findMatchingCue(bin: File): File? {
+        val parent = bin.parentFile ?: return null
+        val expectedName = bin.nameWithoutExtension + ".cue"
+        return parent.listFiles()?.firstOrNull {
+            it.isFile && it.extension.equals("cue", true) &&
+                it.name.equals(expectedName, ignoreCase = true)
         }
     }
 
