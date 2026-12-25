@@ -90,13 +90,32 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         }
         page.addView(controlPanel, LinearLayout.LayoutParams(-1, -2))
 
-        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val actions = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val importRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val game = actionButton("IMPORT GAME")
         game.setOnClickListener { chooseFile(pickGame) }
         val bios = actionButton("IMPORT BIOS")
         bios.setOnClickListener { chooseFile(pickBios) }
-        actions.addView(game, LinearLayout.LayoutParams(0, -2, 1f))
-        actions.addView(bios, LinearLayout.LayoutParams(0, -2, 1f))
+        importRow.addView(game, LinearLayout.LayoutParams(0, -2, 1f))
+        importRow.addView(bios, LinearLayout.LayoutParams(0, -2, 1f))
+        actions.addView(importRow, LinearLayout.LayoutParams(-1, -2))
+
+        val stateRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val stateFile = File(File(File(filesDir, "nexus"), "saves"), "slot1.state")
+        val save = actionButton("SAVE STATE")
+        save.setOnClickListener {
+            stateFile.parentFile?.mkdirs()
+            val saved = EmulatorBridge.nativeSaveState(stateFile.absolutePath)
+            status.text = if (saved) "STATE SAVED\\nSlot 1" else "SAVE FAILED\\n${EmulatorBridge.coreStatus()}"
+        }
+        val load = actionButton("LOAD STATE")
+        load.setOnClickListener {
+            val loaded = EmulatorBridge.nativeLoadState(stateFile.absolutePath)
+            status.text = if (loaded) "STATE LOADED\\nSlot 1" else "LOAD FAILED\\n${EmulatorBridge.coreStatus()}"
+        }
+        stateRow.addView(save, LinearLayout.LayoutParams(0, -2, 1f))
+        stateRow.addView(load, LinearLayout.LayoutParams(0, -2, 1f))
+        actions.addView(stateRow, LinearLayout.LayoutParams(-1, -2))
         page.addView(actions, LinearLayout.LayoutParams(-1, -2))
 
         status = TextView(this).apply {
