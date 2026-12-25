@@ -201,9 +201,14 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         val root = File(filesDir, "nexus")
         val system = File(root, "system").apply { mkdirs() }
         val saves = File(root, "saves").apply { mkdirs() }
+        // nativeLoadCore() already closes any existing core before opening it again.
+        // Avoid a separate nativeStop() call during BIOS import.
         gameReady = false
-        EmulatorBridge.nativeStop()
-        return EmulatorBridge.nativeLoadCore(path, system.absolutePath, saves.absolutePath)
+        val loaded = EmulatorBridge.nativeLoadCore(path, system.absolutePath, saves.absolutePath)
+        if (!loaded) {
+            status.text = "CORE RELOAD FAILED\\n${EmulatorBridge.coreStatus()}"
+        }
+        return loaded
     }
 
     private fun queryName(uri: Uri): String {
