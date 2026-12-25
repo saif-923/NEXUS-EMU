@@ -1,17 +1,45 @@
 # NEXUS EMU
 
-Native Android emulator frontend project.
+NEXUS EMU is an early native Android frontend for the PlayStation 1, using the PCSX-ReARMed Libretro core.
 
-## Current target
-- Platform: Android
-- ABI: arm64-v8a
-- First system: PlayStation 1
-- Planned core: PCSX-ReARMed (Libretro)
+## Current build
 
-## Important
-This repository does not include PlayStation BIOS files or game images. Users must provide their own legally obtained files.
+- Android application: Kotlin
+- Native frontend: C++ / JNI
+- Emulator core: PCSX-ReARMed (Libretro)
+- Target ABI: `arm64-v8a`
+- Build: GitHub Actions debug APK
+- Game files and BIOS are imported from the device; they are not bundled.
 
-The starter Android bridge is not a playable emulator until the Libretro core and frontend integration are built and connected.
+## First-run instructions
 
-## Licensing
-PCSX-ReARMed is GPL-2.0. When distributing a build that includes it, include the corresponding license and comply with the source-code and attribution requirements.
+1. Install the debug APK from the GitHub Actions artifact named `NEXUS-EMU-debug-arm64`.
+2. Open NEXUS EMU and choose **IMPORT BIOS** to select a BIOS file you are legally entitled to use.
+3. Choose **IMPORT GAME** to import a game image you are legally entitled to use.
+4. For a multi-file disc image, select its `.cue` file and all referenced `.bin` files together in the file picker. Single-file images are easier for the first test.
+5. Use the on-screen controller to test input.
+
+Imported files are copied into the app's private storage under `files/nexus/`.
+
+## Current implementation
+
+- Loads the ARM64 PCSX-ReARMed Libretro shared library dynamically.
+- Connects Libretro video output to an Android `SurfaceView`.
+- Provides touchscreen D-pad, face buttons, Start, Select, and shoulder buttons.
+- Supports importing multiple files in one selection so CUE/BIN disc sets can be kept together.
+- Restarts the core after BIOS import so the newly copied BIOS can be detected.
+
+## Known limitations
+
+This is an initial integration build, not yet a fully tested release:
+- Audio output is not implemented yet.
+- Save states and memory-card management are not implemented yet.
+- Core options and several optional Libretro environment interfaces are not implemented yet.
+- Compatibility with individual games and BIOS files has not yet been verified on a physical Android device.
+- The first launch and game loading still need to be tested on a real phone.
+
+## Legal and licensing
+
+NEXUS EMU does not provide BIOS files or commercial game images. Users must supply files they are legally entitled to use.
+
+PCSX-ReARMed is distributed under GPL-2.0. Its license text is included in the APK at `assets/licenses/PCSX-ReARMed-COPYING.txt`. Before distributing builds, preserve the required notices and provide the corresponding source code and build information as required by the GPL. Upstream project: https://github.com/libretro/pcsx_rearmed
