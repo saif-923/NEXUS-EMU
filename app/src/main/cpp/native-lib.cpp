@@ -89,6 +89,8 @@ void coreLog(enum retro_log_level level, const char* format, ...) {
 bool gameLoaded = false;
 bool coreInitialized = false;
 std::atomic<uint16_t> pressedButtons{0};
+std::atomic<uint64_t> runFrameCount{0}, videoCallbackCount{0}, renderedFrameCount{0}, videoLockFailures{0}, invalidVideoFrames{0};
+std::atomic<unsigned> lastVideoWidth{0}, lastVideoHeight{0}, lastVideoPitch{0};
 unsigned videoWidth = 320, videoHeight = 240;
 retro_pixel_format pixelFormat = RETRO_PIXEL_FORMAT_XRGB8888;
 std::mutex stateMutex;
@@ -214,11 +216,29 @@ bool environment(unsigned cmd, void* data) {
 }
 
 void videoRefresh(const void* data, unsigned width, unsigned height, size_t pitch) {
-    if (!data || !windowHandle || width == 0 || height == 0) return;
+    ++videoCallbackCount;
+    if (!data || data == RETRO_HW_FRAME_BUFFER_VALID || !windowHandle || width == 0 || height == 0) {
+        ++invalidVideoFrames;
+        return;
+    }
     videoWidth = width; videoHeight = height;
-    ANativeWindow_setBuffersGeometry(windowHandle, 0, 0, WINDOW_FORMAT_RGBA_8888);
+    lastVideoWidth.store(width); lastVideoHeight.store(height);
+    const size_t bytesPerPixel = pixelFormat == RETRO_PIXEL_FORMAT_RGB565 ? 2u : 4u;
+    if (pitch < static_cast<size_t>(width) * bytesPerPixel) {
+        ++invalidVideoFrames;
+        return;
+    }
+    lastVideoPitch.store(static_cast<unsigned>(pitch));
     ANativeWindow_Buffer buffer;
-    if (ANativeWindow_lock(windowHandle, &buffer, nullptr) != 0) return;
+    if (ANativeWindow_lock(windowHandle, &buffer, nullptr) != 0) {
+        ++videoLockFailures;
+        return;
+    }
+    if (buffer.format != WINDOW_FORMAT_RGBA_8888 || buffer.stride < buffer.width) {
+        ANativeWindow_unlockAndPost(windowHandle);
+        ++invalidVideoFrames;
+        return;
+    }
     auto* dst = static_cast<uint32_t*>(buffer.bits);
     const int dstW = buffer.width, dstH = buffer.height;
     for (int y = 0; y < dstH; ++y) {
@@ -242,6 +262,7 @@ void videoRefresh(const void* data, unsigned width, unsigned height, size_t pitc
         }
     }
     ANativeWindow_unlockAndPost(windowHandle);
+    ++renderedFrameCount;
 }
 void audioSample(int16_t, int16_t) {}
 size_t audioBatch(const int16_t*, size_t frames) { return frames; }
@@ -376,14 +397,17 @@ Java_com_nexus_emu_EmulatorBridge_nativeDiagnostics(JNIEnv* env, jobject) {
 extern "C" JNIEXPORT void JNICALL
 Java_com_nexus_emu_EmulatorBridge_nativeRunFrame(JNIEnv*, jobject) {
     std::lock_guard<std::mutex> lock(stateMutex);
-    if (core && coreInitialized && gameLoaded && runFrame) runFrame();
+    if (core && coreInitialized && gameLoaded && runFrame) { ++runFrameCount; runFrame(); }
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_nexus_emu_EmulatorBridge_nativeSetSurface(JNIEnv* env, jobject, jobject surface) {
     std::lock_guard<std::mutex> lock(stateMutex);
     if (windowHandle) { ANativeWindow_release(windowHandle); windowHandle = nullptr; }
-    if (surface) windowHandle = ANativeWindow_fromSurface(env, surface);
+    if (surface) {
+        windowHandle = ANativeWindow_fromSurface(env, surface);
+        if (windowHandle) ANativeWindow_setBuffersGeometry(windowHandle, 0, 0, WINDOW_FORMAT_RGBA_8888);
+    }
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
