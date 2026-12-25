@@ -345,6 +345,8 @@ template<typename T> bool symbol(T& out, const char* name) {
     return true;
 }
 void closeCore() {
+    cachedFrame.clear();
+    cachedPitch = 0; cachedWidth = 0; cachedHeight = 0;
     if (gameLoaded && unloadGame) unloadGame();
     gameLoaded = false;
     if (coreInitialized && deinitCore) deinitCore();
