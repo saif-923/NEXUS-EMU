@@ -389,6 +389,12 @@ Java_com_nexus_emu_EmulatorBridge_nativeDiagnostics(JNIEnv* env, jobject) {
     out << "Needs full path: " << (coreNeedsFullPath ? "yes" : "no") << "\n";
     out << "System directory: " << systemPath << "\n";
     out << "Game path: " << lastGamePath << "\n";
+    out << "Frames run: " << runFrameCount.load() << "\n";
+    out << "Video callbacks: " << videoCallbackCount.load() << "\n";
+    out << "Rendered frames: " << renderedFrameCount.load() << "\n";
+    out << "Video lock failures: " << videoLockFailures.load() << "\n";
+    out << "Invalid/empty video frames: " << invalidVideoFrames.load() << "\n";
+    out << "Last video: " << lastVideoWidth.load() << "x" << lastVideoHeight.load() << " pitch=" << lastVideoPitch.load() << "\n";
     if (!coreLogMessage.empty()) out << "PCSX-ReARMed log:\n" << coreLogMessage;
     else out << "PCSX-ReARMed log: (empty)\n";
     return env->NewStringUTF(out.str().c_str());
