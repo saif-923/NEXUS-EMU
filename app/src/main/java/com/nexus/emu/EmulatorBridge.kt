@@ -4,6 +4,7 @@ object EmulatorBridge {
     init { System.loadLibrary("nexus_native") }
     external fun nativeVersion(): String
     external fun coreStatus(): String
+    external fun nativeDiagnostics(): String
     external fun nativeLoadCore(path: String, systemDir: String, saveDir: String): Boolean
     external fun nativeLoadGame(path: String): Boolean
     external fun nativeRunFrame()
