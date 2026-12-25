@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <vector>
 #include <mutex>
+#include <sstream>
 #include <atomic>
 #include "libretro.h"
 
@@ -18,6 +19,8 @@ void* core = nullptr;
 ANativeWindow* windowHandle = nullptr;
 std::string systemPath, savePath, lastError = "Core not loaded";
 std::string coreLogMessage;
+std::string coreName, coreVersion, coreExtensions, lastGamePath;
+bool coreNeedsFullPath = false;
 
 void coreLog(enum retro_log_level level, const char* format, ...) {
     char buffer[2048];
@@ -25,8 +28,11 @@ void coreLog(enum retro_log_level level, const char* format, ...) {
     va_start(args, format);
     std::vsnprintf(buffer, sizeof(buffer), format, args);
     va_end(args);
-    coreLogMessage = buffer;
-    if (!coreLogMessage.empty() && coreLogMessage.back() == '\n') coreLogMessage.pop_back();
+    if (coreLogMessage.size() < 12000) {
+        coreLogMessage += buffer;
+        if (coreLogMessage.empty() || coreLogMessage.back() != '\n') coreLogMessage += '\n';
+        if (coreLogMessage.size() > 12000) coreLogMessage.resize(12000);
+    }
 }
 bool gameLoaded = false;
 bool coreInitialized = false;
@@ -122,10 +128,10 @@ bool environment(unsigned cmd, void* data) {
             for (const auto& option : defaults) {
                 if (std::strcmp(variable->key, option.key) == 0) {
                     variable->value = option.value;
-                    break;
+                    return true;
                 }
             }
-            return true;
+            return false;
         }
         case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE:
             if (data) *static_cast<bool*>(data) = false;
@@ -261,6 +267,8 @@ Java_com_nexus_emu_EmulatorBridge_nativeLoadCore(JNIEnv* env, jobject, jstring p
         !symbol(unserializeState, "retro_unserialize")) { closeCore(); return JNI_FALSE; }
     if (apiVersion() != RETRO_API_VERSION) { lastError = "Libretro API version mismatch"; closeCore(); return JNI_FALSE; }
     coreLogMessage.clear();
+    coreName.clear(); coreVersion.clear(); coreExtensions.clear(); lastGamePath.clear();
+    coreNeedsFullPath = false;
     setEnvironment(environment);
     setVideo(videoRefresh); setAudio(audioSample); setAudioBatch(audioBatch);
     setInputPoll(inputPoll); setInputState(inputState);
@@ -268,8 +276,11 @@ Java_com_nexus_emu_EmulatorBridge_nativeLoadCore(JNIEnv* env, jobject, jstring p
     coreInitialized = true;
     retro_system_info info{};
     getSystemInfo(&info);
-    lastError = std::string("Core ready: ") + (info.library_name ? info.library_name : "Libretro") +
-        " " + (info.library_version ? info.library_version : "");
+    coreName = info.library_name ? info.library_name : "Libretro";
+    coreVersion = info.library_version ? info.library_version : "unknown";
+    coreExtensions = info.valid_extensions ? info.valid_extensions : "unknown";
+    coreNeedsFullPath = info.need_fullpath;
+    lastError = std::string("Core ready: ") + coreName + " " + coreVersion;
     return JNI_TRUE;
 }
 
@@ -279,14 +290,30 @@ Java_com_nexus_emu_EmulatorBridge_nativeLoadGame(JNIEnv* env, jobject, jstring p
     if (!core) { lastError = "Load the PS1 core first"; return JNI_FALSE; }
     if (gameLoaded) { unloadGame(); gameLoaded = false; }
     const char* p = env->GetStringUTFChars(path, nullptr);
+    lastGamePath = p ? p : "";
     retro_game_info game{}; game.path = p;
-    coreLogMessage.clear();
     bool ok = loadGame(&game);
     env->ReleaseStringUTFChars(path, p);
     gameLoaded = ok;
     lastError = ok ? "Game loaded. Start emulation." :
         (coreLogMessage.empty() ? "Core rejected this game file (no core log)." : "PCSX-ReARMed: " + coreLogMessage);
     return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_nexus_emu_EmulatorBridge_nativeDiagnostics(JNIEnv* env, jobject) {
+    std::lock_guard<std::mutex> lock(stateMutex);
+    std::ostringstream out;
+    out << "Status: " << lastError << "\n";
+    out << "Core: " << (core ? "loaded" : "not loaded") << "\n";
+    out << "Core name/version: " << coreName << " " << coreVersion << "\n";
+    out << "Extensions: " << coreExtensions << "\n";
+    out << "Needs full path: " << (coreNeedsFullPath ? "yes" : "no") << "\n";
+    out << "System directory: " << systemPath << "\n";
+    out << "Game path: " << lastGamePath << "\n";
+    if (!coreLogMessage.empty()) out << "PCSX-ReARMed log:\n" << coreLogMessage;
+    else out << "PCSX-ReARMed log: (empty)\n";
+    return env->NewStringUTF(out.str().c_str());
 }
 
 extern "C" JNIEXPORT void JNICALL
