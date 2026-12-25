@@ -245,7 +245,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     private fun cueTrackFilesMissing(cue: File): List<String> {
         val text = try { cue.readText(Charsets.ISO_8859_1) } catch (_: Exception) { return listOf("Cannot read ${cue.name}") }
-        val fileLine = Regex("""(?im)^\\s*FILE\\s+(?:"([^"]+)"|(\\S+))""")
+        val fileLine = Regex("""(?im)^\s*FILE\s+(?:"([^"]+)"|(\S+))""")
         val referenced = fileLine.findAll(text).mapNotNull { it.groups[1]?.value ?: it.groups[2]?.value }.toList()
         if (referenced.isEmpty()) return listOf("No FILE tracks found inside ${cue.name}")
         return referenced.filter { !File(cue.parentFile, it).isFile }.distinct()
