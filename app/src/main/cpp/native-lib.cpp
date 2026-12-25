@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <string>
 #include <fstream>
+#include <cstdarg>
+#include <cstdio>
 #include <vector>
 #include <mutex>
 #include <atomic>
@@ -15,6 +17,17 @@ namespace {
 void* core = nullptr;
 ANativeWindow* windowHandle = nullptr;
 std::string systemPath, savePath, lastError = "Core not loaded";
+std::string coreLogMessage;
+
+void coreLog(enum retro_log_level level, const char* format, ...) {
+    char buffer[2048];
+    va_list args;
+    va_start(args, format);
+    std::vsnprintf(buffer, sizeof(buffer), format, args);
+    va_end(args);
+    coreLogMessage = buffer;
+    if (!coreLogMessage.empty() && coreLogMessage.back() == '\n') coreLogMessage.pop_back();
+}
 bool gameLoaded = false;
 bool coreInitialized = false;
 std::atomic<uint16_t> pressedButtons{0};
@@ -57,6 +70,11 @@ SerializeFn serializeState = nullptr;
 UnserializeFn unserializeState = nullptr;
 bool environment(unsigned cmd, void* data) {
     switch (cmd) {
+        case RETRO_ENVIRONMENT_GET_LOG_INTERFACE: {
+            auto* callback = static_cast<retro_log_callback*>(data);
+            callback->log = coreLog;
+            return true;
+        }
         case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT: {
             auto fmt = *static_cast<retro_pixel_format*>(data);
             if (fmt != RETRO_PIXEL_FORMAT_XRGB8888 && fmt != RETRO_PIXEL_FORMAT_RGB565)
@@ -173,6 +191,7 @@ Java_com_nexus_emu_EmulatorBridge_nativeLoadCore(JNIEnv* env, jobject, jstring p
         !symbol(serializeState, "retro_serialize") ||
         !symbol(unserializeState, "retro_unserialize")) { closeCore(); return JNI_FALSE; }
     if (apiVersion() != RETRO_API_VERSION) { lastError = "Libretro API version mismatch"; closeCore(); return JNI_FALSE; }
+    coreLogMessage.clear();
     setEnvironment(environment);
     setVideo(videoRefresh); setAudio(audioSample); setAudioBatch(audioBatch);
     setInputPoll(inputPoll); setInputState(inputState);
@@ -192,10 +211,12 @@ Java_com_nexus_emu_EmulatorBridge_nativeLoadGame(JNIEnv* env, jobject, jstring p
     if (gameLoaded) { unloadGame(); gameLoaded = false; }
     const char* p = env->GetStringUTFChars(path, nullptr);
     retro_game_info game{}; game.path = p;
+    coreLogMessage.clear();
     bool ok = loadGame(&game);
     env->ReleaseStringUTFChars(path, p);
     gameLoaded = ok;
-    lastError = ok ? "Game loaded. Start emulation." : "Core rejected this game file.";
+    lastError = ok ? "Game loaded. Start emulation." :
+        (coreLogMessage.empty() ? "Core rejected this game file (no core log)." : "PCSX-ReARMed: " + coreLogMessage);
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
