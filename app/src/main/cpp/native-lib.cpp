@@ -11,6 +11,9 @@
 #include <vector>
 #include <mutex>
 #include <sstream>
+#include <dirent.h>
+#include <sys/stat.h>
+#include <strings.h>
 #include <atomic>
 #include "libretro.h"
 
@@ -21,6 +24,55 @@ std::string systemPath, savePath, lastError = "Core not loaded";
 std::string coreLogMessage;
 std::string coreName, coreVersion, coreExtensions, lastGamePath;
 bool coreNeedsFullPath = false;
+std::string selectedBiosName;
+
+bool validBiosFile(const std::string& path) {
+    struct stat st{};
+    if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode) ||
+        (st.st_size != 512 * 1024 && st.st_size != 4 * 1024 * 1024)) return false;
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return false;
+    unsigned char header[0x12c + 13]{};
+    in.read(reinterpret_cast<char*>(header), sizeof(header));
+    if (in.gcount() != static_cast<std::streamsize>(sizeof(header))) return false;
+    static const unsigned char signature[] = {0x00, 0x08, 0x3c, 0x3f};
+    return std::memcmp(header + 1, signature, sizeof(signature)) == 0 ||
+        std::memcmp(header + 0x12c, "PS compatible", 13) == 0;
+}
+
+void selectSystemBios(const std::string& directory) {
+    selectedBiosName.clear();
+    DIR* dir = opendir(directory.c_str());
+    if (!dir) return;
+    std::vector<std::string> names;
+    while (dirent* entry = readdir(dir)) {
+        std::string name = entry->d_name;
+        if (name.empty() || name[0] == '.' || name.size() >= 31 ||
+            name.find('|') != std::string::npos || name.find('"') != std::string::npos) continue;
+        names.push_back(name);
+    }
+    closedir(dir);
+
+    static const char* preferred[] = {
+        "scph5501.bin", "scph5502.bin", "scph5500.bin",
+        "psxonpsp660.bin", "scph101.bin", "scph7001.bin", "scph1001.bin"
+    };
+    for (const char* wanted : preferred) {
+        for (const auto& name : names) {
+            if (strcasecmp(name.c_str(), wanted) == 0 &&
+                validBiosFile(directory + "/" + name)) {
+                selectedBiosName = name;
+                return;
+            }
+        }
+    }
+    for (const auto& name : names) {
+        if (validBiosFile(directory + "/" + name)) {
+            selectedBiosName = name;
+            return;
+        }
+    }
+}
 
 void coreLog(enum retro_log_level level, const char* format, ...) {
     char buffer[2048];
@@ -108,6 +160,10 @@ bool environment(unsigned cmd, void* data) {
             // NEXUS currently exposes safe upstream defaults. In particular,
             // "auto" makes PCSX-ReARMed scan the imported system directory
             // for supported PlayStation BIOS images during core startup.
+            if (std::strcmp(variable->key, "pcsx_rearmed_bios") == 0) {
+                variable->value = selectedBiosName.empty() ? "auto" : selectedBiosName.c_str();
+                return true;
+            }
             struct DefaultOption { const char* key; const char* value; };
             static const DefaultOption defaults[] = {
                 {"pcsx_rearmed_bios", "auto"},
@@ -245,6 +301,7 @@ Java_com_nexus_emu_EmulatorBridge_nativeLoadCore(JNIEnv* env, jobject, jstring p
     const char* s = env->GetStringUTFChars(system, nullptr);
     const char* v = env->GetStringUTFChars(saves, nullptr);
     systemPath = s; savePath = v;
+    selectSystemBios(systemPath);
     env->ReleaseStringUTFChars(system, s); env->ReleaseStringUTFChars(saves, v);
     core = dlopen(p, RTLD_NOW | RTLD_LOCAL);
     env->ReleaseStringUTFChars(path, p);
