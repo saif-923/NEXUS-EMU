@@ -5,6 +5,7 @@
 #include <cstring>
 #include <string>
 #include <mutex>
+#include <atomic>
 #include "libretro.h"
 
 namespace {
@@ -12,6 +13,7 @@ void* core = nullptr;
 ANativeWindow* windowHandle = nullptr;
 std::string systemPath, savePath, lastError = "Core not loaded";
 bool gameLoaded = false;
+std::atomic<uint16_t> pressedButtons{0};
 unsigned videoWidth = 320, videoHeight = 240;
 retro_pixel_format pixelFormat = RETRO_PIXEL_FORMAT_XRGB8888;
 std::mutex stateMutex;
@@ -89,7 +91,10 @@ void videoRefresh(const void* data, unsigned width, unsigned height, size_t pitc
 void audioSample(int16_t, int16_t) {}
 size_t audioBatch(const int16_t*, size_t frames) { return frames; }
 void inputPoll() {}
-int16_t inputState(unsigned, unsigned, unsigned, unsigned) { return 0; }
+int16_t inputState(unsigned port, unsigned device, unsigned, unsigned id) {
+    if (port != 0 || device != RETRO_DEVICE_JOYPAD || id > RETRO_DEVICE_ID_JOYPAD_R3) return 0;
+    return (pressedButtons.load() & (1u << id)) ? 1 : 0;
+}
 
 template<typename T> bool symbol(T& out, const char* name) {
     out = reinterpret_cast<T>(dlsym(core, name));
@@ -184,4 +189,18 @@ Java_com_nexus_emu_EmulatorBridge_nativeStop(JNIEnv*, jobject) {
     std::lock_guard<std::mutex> lock(stateMutex);
     closeCore();
     lastError = "Emulation stopped";
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_nexus_emu_EmulatorBridge_nativeSetButton(JNIEnv*, jobject, jint button, jboolean pressed) {
+    static const unsigned mapping[8] = {
+        RETRO_DEVICE_ID_JOYPAD_LEFT, RETRO_DEVICE_ID_JOYPAD_UP,
+        RETRO_DEVICE_ID_JOYPAD_DOWN, RETRO_DEVICE_ID_JOYPAD_RIGHT,
+        RETRO_DEVICE_ID_JOYPAD_X, RETRO_DEVICE_ID_JOYPAD_A,
+        RETRO_DEVICE_ID_JOYPAD_B, RETRO_DEVICE_ID_JOYPAD_Y
+    };
+    if (button < 0 || button >= 8) return;
+    uint16_t mask = static_cast<uint16_t>(1u << mapping[button]);
+    if (pressed) pressedButtons.fetch_or(mask);
+    else pressedButtons.fetch_and(static_cast<uint16_t>(~mask));
 }
