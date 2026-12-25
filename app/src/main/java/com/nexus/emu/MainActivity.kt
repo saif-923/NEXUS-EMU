@@ -52,7 +52,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             setBackgroundColor(ink)
         }
         val brand = TextView(this).apply {
-            text = "NEXUS  /  PS1  •  BUILD 39"
+            text = "NEXUS  /  PS1  •  BUILD 40"
             textSize = 25f
             letterSpacing = .12f
             setTextColor(blue)
