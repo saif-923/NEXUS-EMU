@@ -28,6 +28,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private val ink = Color.rgb(7, 10, 18)
     private val blue = Color.rgb(35, 145, 255)
     private var gameReady = false
+    private var corePath: String? = null
     private val frameTask = object : Runnable {
         override fun run() {
             if (gameReady) EmulatorBridge.nativeRunFrame()
@@ -108,9 +109,10 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         val saves = File(root, "saves").apply { mkdirs() }
         val coreFile = File(applicationInfo.nativeLibraryDir, "libpcsx_rearmed_libretro.so")
         if (!coreFile.exists()) {
-            status.text = "PCSX-ReARMed core is not packaged yet. Waiting for the Android ARM64 core build."
+            status.text = "PCSX-ReARMed core is missing from this APK."
             return
         }
+        corePath = coreFile.absolutePath
         val loaded = EmulatorBridge.nativeLoadCore(coreFile.absolutePath, system.absolutePath, saves.absolutePath)
         status.text = if (loaded) "CORE READY\n${EmulatorBridge.coreStatus()}\nImport a PS1 game you own." else "CORE ERROR\n${EmulatorBridge.coreStatus()}"
     }
@@ -119,6 +121,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
         }
         startActivityForResult(intent, code)
     }
@@ -127,27 +130,49 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode != RESULT_OK) return
-        val uri = data?.data ?: return
+        val uris = mutableListOf<Uri>()
+        data?.clipData?.let { clip ->
+            for (i in 0 until clip.itemCount) clip.getItemAt(i).uri?.let { uris.add(it) }
+        }
+        if (uris.isEmpty()) data?.data?.let { uris.add(it) }
+        if (uris.isEmpty()) return
         try {
             val root = File(filesDir, "nexus")
             val targetDir = if (requestCode == pickBios) File(root, "system") else File(root, "games")
             targetDir.mkdirs()
-            val displayName = queryName(uri).substringAfterLast('/').replace(Regex("[^A-Za-z0-9._-]"), "_")
-            val output = File(targetDir, displayName.ifBlank { if (requestCode == pickBios) "bios.bin" else "game.bin" })
-            contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(output).use { out -> input.copyTo(out) }
-            } ?: throw IllegalStateException("Could not open selected file")
+            val copied = uris.map { uri ->
+                val displayName = queryName(uri).substringAfterLast('/').replace(Regex("[^A-Za-z0-9._-]"), "_")
+                val output = File(targetDir, displayName.ifBlank { if (requestCode == pickBios) "bios.bin" else "game.bin" })
+                contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(output).use { out -> input.copyTo(out) }
+                } ?: throw IllegalStateException("Could not open selected file: $displayName")
+                output
+            }
 
             if (requestCode == pickBios) {
-                status.text = "BIOS IMPORTED\n${output.name}\nRestart the core to use the new BIOS."
+                val loaded = reloadCore()
+                status.text = if (loaded) "BIOS IMPORTED\n${copied.joinToString { it.name }}\n${EmulatorBridge.coreStatus()}" else "BIOS COPIED\nCore restart failed: ${EmulatorBridge.coreStatus()}"
             } else {
-                val loaded = EmulatorBridge.nativeLoadGame(output.absolutePath)
+                val gameFile = copied.firstOrNull { it.extension.equals("cue", true) }
+                    ?: copied.firstOrNull { it.extension.equals("chd", true) }
+                    ?: copied.first()
+                val loaded = EmulatorBridge.nativeLoadGame(gameFile.absolutePath)
                 gameReady = loaded
-                status.text = if (loaded) "GAME LOADED\n${output.name}\n${EmulatorBridge.coreStatus()}" else "GAME ERROR\n${EmulatorBridge.coreStatus()}"
+                status.text = if (loaded) "GAME LOADED\n${gameFile.name}\n${EmulatorBridge.coreStatus()}" else "GAME ERROR\n${EmulatorBridge.coreStatus()}\nFor multi-file games, select the CUE and its BIN files together."
             }
         } catch (e: Exception) {
             status.text = "IMPORT ERROR\n${e.message}"
         }
+    }
+
+    private fun reloadCore(): Boolean {
+        val path = corePath ?: return false
+        val root = File(filesDir, "nexus")
+        val system = File(root, "system").apply { mkdirs() }
+        val saves = File(root, "saves").apply { mkdirs() }
+        gameReady = false
+        EmulatorBridge.nativeStop()
+        return EmulatorBridge.nativeLoadCore(path, system.absolutePath, saves.absolutePath)
     }
 
     private fun queryName(uri: Uri): String {
