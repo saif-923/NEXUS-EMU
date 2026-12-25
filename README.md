@@ -26,6 +26,7 @@ Imported files are copied into the app's private storage under `files/nexus/`.
 - Loads the ARM64 PCSX-ReARMed Libretro shared library dynamically.
 - Connects Libretro video output to an Android `SurfaceView`.
 - Provides touchscreen D-pad, face buttons, Start, Select, and shoulder buttons.
+- Provides one experimental save-state slot through Libretro serialization.
 - Supports importing multiple files in one selection so CUE/BIN disc sets can be kept together.
 - Restarts the core after BIOS import so the newly copied BIOS can be detected.
 
@@ -33,7 +34,7 @@ Imported files are copied into the app's private storage under `files/nexus/`.
 
 This is an initial integration build, not yet a fully tested release:
 - Audio output is not implemented yet.
-- Save states and memory-card management are not implemented yet.
+- Save-state slot 1 is implemented but has not yet been tested in a real gameplay session; memory-card management is not implemented yet.
 - Core options and several optional Libretro environment interfaces are not implemented yet.
 - Compatibility with individual games and BIOS files has not yet been verified on a physical Android device.
 - The first launch and game loading still need to be tested on a real phone.
