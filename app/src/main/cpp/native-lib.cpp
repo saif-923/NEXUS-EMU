@@ -180,7 +180,7 @@ bool environment(unsigned cmd, void* data) {
                 {"pcsx_rearmed_bios", "auto"},
                 {"pcsx_rearmed_region", "auto"},
                 {"pcsx_rearmed_show_bios_bootlogo", "disabled"},
-                {"pcsx_rearmed_rgb32_output", "disabled"},
+                {"pcsx_rearmed_rgb32_output", "enabled"},
                 {"pcsx_rearmed_memcard1", "libretro"},
                 {"pcsx_rearmed_memcard2", "shared"},
                 {"pcsx_rearmed_multitap", "disabled"},
@@ -473,6 +473,7 @@ Java_com_nexus_emu_EmulatorBridge_nativeDiagnostics(JNIEnv* env, jobject) {
     out << "Bad Android buffer format: " << badBufferFormatCount.load() << "\n";
     out << "Bad Android buffer stride/size: " << badStrideCount.load() << "\n";
     out << "Last video: " << lastVideoWidth.load() << "x" << lastVideoHeight.load() << " pitch=" << lastVideoPitch.load() << "\n";
+    out << "Pixel format: " << (pixelFormat == RETRO_PIXEL_FORMAT_RGB565 ? "RGB565" : "XRGB8888") << "\n";
     out << "Android Surface: " << lastWindowWidth.load() << "x" << lastWindowHeight.load()
         << " format=" << lastWindowFormat.load() << " geometryResult=" << geometryResult.load() << "\n";
     out << "Latest source RGB samples: " << std::hex << firstPixelSample.load() << ", "
