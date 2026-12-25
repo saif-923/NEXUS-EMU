@@ -1,12 +1,187 @@
 #include <jni.h>
+#include <android/native_window.h>
+#include <android/native_window_jni.h>
+#include <dlfcn.h>
+#include <cstring>
 #include <string>
+#include <mutex>
+#include "libretro.h"
 
-extern "C" JNIEXPORT jstring JNICALL
-Java_com_nexus_emu_EmulatorBridge_nativeVersion(JNIEnv *env, jobject) {
-    return env->NewStringUTF("NEXUS Native Bridge 0.1.0");
+namespace {
+void* core = nullptr;
+ANativeWindow* windowHandle = nullptr;
+std::string systemPath, savePath, lastError = "Core not loaded";
+bool gameLoaded = false;
+unsigned videoWidth = 320, videoHeight = 240;
+retro_pixel_format pixelFormat = RETRO_PIXEL_FORMAT_XRGB8888;
+std::mutex stateMutex;
+
+#define CORE_FN(name, type) type name = nullptr
+CORE_FN(apiVersion, unsigned (*)());
+CORE_FN(setEnvironment, void (*)(retro_environment_t));
+CORE_FN(setVideo, void (*)(retro_video_refresh_t));
+CORE_FN(setAudio, void (*)(retro_audio_sample_t));
+CORE_FN(setAudioBatch, void (*)(retro_audio_sample_batch_t));
+CORE_FN(setInputPoll, void (*)(retro_input_poll_t));
+CORE_FN(setInputState, void (*)(retro_input_state_t));
+CORE_FN(initCore, void (*)());
+CORE_FN(deinitCore, void (*)());
+CORE_FN(getSystemInfo, void (*)(retro_system_info*));
+CORE_FN(loadGame, bool (*)(const retro_game_info*));
+CORE_FN(unloadGame, void (*)());
+CORE_FN(runFrame, void (*)());
+
+bool environment(unsigned cmd, void* data) {
+    switch (cmd) {
+        case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT: {
+            auto fmt = *static_cast<retro_pixel_format*>(data);
+            if (fmt != RETRO_PIXEL_FORMAT_XRGB8888 && fmt != RETRO_PIXEL_FORMAT_RGB565)
+                return false;
+            pixelFormat = fmt;
+            return true;
+        }
+        case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY:
+            *static_cast<const char**>(data) = systemPath.c_str();
+            return true;
+        case RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY:
+            *static_cast<const char**>(data) = savePath.c_str();
+            return true;
+        case RETRO_ENVIRONMENT_GET_VARIABLE:
+            return false;
+        case RETRO_ENVIRONMENT_GET_CAN_DUPE:
+            *static_cast<bool*>(data) = true;
+            return true;
+        default:
+            return false;
+    }
+}
+
+void videoRefresh(const void* data, unsigned width, unsigned height, size_t pitch) {
+    if (!data || !windowHandle || width == 0 || height == 0) return;
+    videoWidth = width; videoHeight = height;
+    ANativeWindow_setBuffersGeometry(windowHandle, 0, 0, WINDOW_FORMAT_RGBA_8888);
+    ANativeWindow_Buffer buffer;
+    if (ANativeWindow_lock(windowHandle, &buffer, nullptr) != 0) return;
+    auto* dst = static_cast<uint32_t*>(buffer.bits);
+    const int dstW = buffer.width, dstH = buffer.height;
+    for (int y = 0; y < dstH; ++y) {
+        unsigned sy = static_cast<unsigned>((uint64_t)y * height / dstH);
+        auto* srcRow = static_cast<const uint8_t*>(data) + sy * pitch;
+        for (int x = 0; x < dstW; ++x) {
+            unsigned sx = static_cast<unsigned>((uint64_t)x * width / dstW);
+            uint8_t r=0,g=0,b=0;
+            if (pixelFormat == RETRO_PIXEL_FORMAT_RGB565) {
+                uint16_t px;
+                std::memcpy(&px, srcRow + sx * 2, 2);
+                r = static_cast<uint8_t>(((px >> 11) & 31) * 255 / 31);
+                g = static_cast<uint8_t>(((px >> 5) & 63) * 255 / 63);
+                b = static_cast<uint8_t>((px & 31) * 255 / 31);
+            } else {
+                uint32_t px;
+                std::memcpy(&px, srcRow + sx * 4, 4);
+                r = (px >> 16) & 255; g = (px >> 8) & 255; b = px & 255;
+            }
+            dst[y * buffer.stride + x] = 0xFF000000u | (uint32_t(r) << 16) | (uint32_t(g) << 8) | b;
+        }
+    }
+    ANativeWindow_unlockAndPost(windowHandle);
+}
+void audioSample(int16_t, int16_t) {}
+size_t audioBatch(const int16_t*, size_t frames) { return frames; }
+void inputPoll() {}
+int16_t inputState(unsigned, unsigned, unsigned, unsigned) { return 0; }
+
+template<typename T> bool symbol(T& out, const char* name) {
+    out = reinterpret_cast<T>(dlsym(core, name));
+    if (!out) { lastError = std::string("Missing Libretro symbol: ") + name; return false; }
+    return true;
+}
+void closeCore() {
+    if (gameLoaded && unloadGame) unloadGame();
+    gameLoaded = false;
+    if (core && deinitCore) deinitCore();
+    if (core) dlclose(core);
+    core = nullptr;
+}
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_nexus_emu_EmulatorBridge_coreStatus(JNIEnv *env, jobject) {
-    return env->NewStringUTF("PCSX-ReARMed Libretro core: pending integration");
+Java_com_nexus_emu_EmulatorBridge_nativeVersion(JNIEnv* env, jobject) {
+    return env->NewStringUTF("NEXUS Libretro Android Frontend");
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_nexus_emu_EmulatorBridge_coreStatus(JNIEnv* env, jobject) {
+    std::lock_guard<std::mutex> lock(stateMutex);
+    return env->NewStringUTF(lastError.c_str());
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_nexus_emu_EmulatorBridge_nativeLoadCore(JNIEnv* env, jobject, jstring path, jstring system, jstring saves) {
+    std::lock_guard<std::mutex> lock(stateMutex);
+    closeCore();
+    const char* p = env->GetStringUTFChars(path, nullptr);
+    const char* s = env->GetStringUTFChars(system, nullptr);
+    const char* v = env->GetStringUTFChars(saves, nullptr);
+    systemPath = s; savePath = v;
+    env->ReleaseStringUTFChars(system, s); env->ReleaseStringUTFChars(saves, v);
+    core = dlopen(p, RTLD_NOW | RTLD_LOCAL);
+    env->ReleaseStringUTFChars(path, p);
+    if (!core) { const char* e = dlerror(); lastError = e ? e : "dlopen failed"; return JNI_FALSE; }
+    if (!symbol(apiVersion, "retro_api_version") ||
+        !symbol(setEnvironment, "retro_set_environment") ||
+        !symbol(setVideo, "retro_set_video_refresh") ||
+        !symbol(setAudio, "retro_set_audio_sample") ||
+        !symbol(setAudioBatch, "retro_set_audio_sample_batch") ||
+        !symbol(setInputPoll, "retro_set_input_poll") ||
+        !symbol(setInputState, "retro_set_input_state") ||
+        !symbol(initCore, "retro_init") ||
+        !symbol(deinitCore, "retro_deinit") ||
+        !symbol(getSystemInfo, "retro_get_system_info") ||
+        !symbol(loadGame, "retro_load_game") ||
+        !symbol(unloadGame, "retro_unload_game") ||
+        !symbol(runFrame, "retro_run")) { closeCore(); return JNI_FALSE; }
+    if (apiVersion() != RETRO_API_VERSION) { lastError = "Libretro API version mismatch"; closeCore(); return JNI_FALSE; }
+    setEnvironment(environment);
+    setVideo(videoRefresh); setAudio(audioSample); setAudioBatch(audioBatch);
+    setInputPoll(inputPoll); setInputState(inputState);
+    initCore();
+    retro_system_info info{};
+    getSystemInfo(&info);
+    lastError = std::string("Core ready: ") + (info.library_name ? info.library_name : "Libretro") +
+        " " + (info.library_version ? info.library_version : "");
+    return JNI_TRUE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_nexus_emu_EmulatorBridge_nativeLoadGame(JNIEnv* env, jobject, jstring path) {
+    std::lock_guard<std::mutex> lock(stateMutex);
+    if (!core) { lastError = "Load the PS1 core first"; return JNI_FALSE; }
+    if (gameLoaded) { unloadGame(); gameLoaded = false; }
+    const char* p = env->GetStringUTFChars(path, nullptr);
+    retro_game_info game{}; game.path = p;
+    bool ok = loadGame(&game);
+    env->ReleaseStringUTFChars(path, p);
+    gameLoaded = ok;
+    lastError = ok ? "Game loaded. Start emulation." : "Core rejected this game file.";
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_nexus_emu_EmulatorBridge_nativeRunFrame(JNIEnv*, jobject) {
+    if (core && gameLoaded && runFrame) runFrame();
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_nexus_emu_EmulatorBridge_nativeSetSurface(JNIEnv* env, jobject, jobject surface) {
+    std::lock_guard<std::mutex> lock(stateMutex);
+    if (windowHandle) { ANativeWindow_release(windowHandle); windowHandle = nullptr; }
+    if (surface) windowHandle = ANativeWindow_fromSurface(env, surface);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_nexus_emu_EmulatorBridge_nativeStop(JNIEnv*, jobject) {
+    std::lock_guard<std::mutex> lock(stateMutex);
+    closeCore();
+    lastError = "Emulation stopped";
 }
