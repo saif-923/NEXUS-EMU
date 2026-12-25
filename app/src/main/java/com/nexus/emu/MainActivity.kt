@@ -149,8 +149,12 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             val targetDir = if (requestCode == pickBios) File(root, "system") else File(root, "games")
             targetDir.mkdirs()
             val copied = uris.map { uri ->
-                val displayName = queryName(uri).substringAfterLast('/').replace(Regex("[^A-Za-z0-9._-]"), "_")
-                val output = File(targetDir, displayName.ifBlank { if (requestCode == pickBios) "bios.bin" else "game.bin" })
+                val rawName = queryName(uri)
+                val displayName = rawName.substringAfterLast('/').substringAfterLast('\\\\')
+                val safeName = if (displayName.isBlank() || displayName == "." || displayName == "..") {
+                    if (requestCode == pickBios) "bios.bin" else "game.bin"
+                } else displayName
+                val output = File(targetDir, safeName)
                 contentResolver.openInputStream(uri)?.use { input ->
                     FileOutputStream(output).use { out -> input.copyTo(out) }
                 } ?: throw IllegalStateException("Could not open selected file: $displayName")
