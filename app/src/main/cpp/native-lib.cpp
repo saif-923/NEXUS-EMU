@@ -3,6 +3,7 @@
 #include <android/native_window_jni.h>
 #include <dlfcn.h>
 #include <cstring>
+#include <cstdint>
 #include <string>
 #include <mutex>
 #include <atomic>
