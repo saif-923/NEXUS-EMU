@@ -2,23 +2,38 @@ package com.nexus.emu
 
 import android.app.Activity
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.content.Intent
 import android.net.Uri
 import android.graphics.Color
 import android.graphics.Typeface
 import android.view.Gravity
-import android.view.View
+import android.view.MotionEvent
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import java.io.File
+import java.io.FileOutputStream
 
-class MainActivity : Activity() {
+class MainActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var status: TextView
+    private lateinit var screen: SurfaceView
+    private val handler = Handler(Looper.getMainLooper())
     private val pickGame = 101
     private val pickBios = 102
     private val ink = Color.rgb(7, 10, 18)
     private val blue = Color.rgb(35, 145, 255)
+    private var gameReady = false
+    private val frameTask = object : Runnable {
+        override fun run() {
+            if (gameReady) EmulatorBridge.nativeRunFrame()
+            handler.postDelayed(this, 16L)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -27,107 +42,145 @@ class MainActivity : Activity() {
 
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(24, 34, 24, 24)
+            setPadding(16, 22, 16, 12)
             setBackgroundColor(ink)
         }
-        val scroll = ScrollView(this)
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-        }
         val brand = TextView(this).apply {
-            text = "NEXUS"
-            textSize = 38f
-            letterSpacing = .18f
+            text = "NEXUS  /  PS1"
+            textSize = 25f
+            letterSpacing = .12f
             setTextColor(blue)
             typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
             gravity = Gravity.CENTER
         }
-        val sub = TextView(this).apply {
-            text = "EMULATION SYSTEM  /  PLAYSTATION 1"
-            textSize = 11f
-            letterSpacing = .12f
-            setTextColor(Color.LTGRAY)
+        page.addView(brand, LinearLayout.LayoutParams(-1, -2))
+
+        screen = SurfaceView(this)
+        screen.holder.addCallback(this)
+        screen.setBackgroundColor(Color.BLACK)
+        val screenLp = LinearLayout.LayoutParams(-1, 0, 1f)
+        screenLp.setMargins(0, 16, 0, 12)
+        page.addView(screen, screenLp)
+
+        val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        listOf("◀", "▲", "▼", "▶", "□", "×", "○", "△").forEachIndexed { index, symbol ->
+            val b = Button(this).apply {
+                text = symbol
+                textSize = 14f
+                setTextColor(Color.WHITE)
+                setBackgroundColor(Color.rgb(18, 55, 92))
+                setOnTouchListener { _, event ->
+                    val down = event.action == MotionEvent.ACTION_DOWN || event.action == MotionEvent.ACTION_MOVE
+                    val up = event.action == MotionEvent.ACTION_UP || event.action == MotionEvent.ACTION_CANCEL
+                    if (down) EmulatorBridge.nativeSetButton(index, true)
+                    if (up) EmulatorBridge.nativeSetButton(index, false)
+                    true
+                }
+            }
+            controls.addView(b, LinearLayout.LayoutParams(0, 54, 1f).apply { setMargins(2, 0, 2, 0) })
+        }
+        page.addView(controls, LinearLayout.LayoutParams(-1, -2))
+
+        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val game = actionButton("IMPORT GAME")
+        game.setOnClickListener { chooseFile(pickGame) }
+        val bios = actionButton("IMPORT BIOS")
+        bios.setOnClickListener { chooseFile(pickBios) }
+        actions.addView(game, LinearLayout.LayoutParams(0, -2, 1f))
+        actions.addView(bios, LinearLayout.LayoutParams(0, -2, 1f))
+        page.addView(actions, LinearLayout.LayoutParams(-1, -2))
+
+        status = TextView(this).apply {
+            textSize = 12f
+            setTextColor(0xFFB8C7D9.toInt())
+            setPadding(10, 12, 10, 12)
             gravity = Gravity.CENTER
         }
-        content.addView(brand, lp(-1, -2))
-        content.addView(sub, lp(-1, -2))
-        val line = View(this).apply { setBackgroundColor(blue) }
-        val lineLp = lp(-1, 2); lineLp.setMargins(0, 24, 0, 24)
-        content.addView(line, lineLp)
-
-        val heading = label("YOUR LIBRARY", 17f, Color.WHITE, true)
-        content.addView(heading, lp(-1, -2))
-        val description = label("Import a game image you own to add it to your local library.", 14f, 0xFF9AA8BC.toInt())
-        content.addView(description, lp(-1, -2))
-
-        val game = actionButton("＋   IMPORT PS1 GAME")
-        game.setOnClickListener { chooseFile(pickGame, "*/*") }
-        content.addView(game, buttonLp())
-        val bios = actionButton("＋   SELECT PLAYSTATION BIOS")
-        bios.setOnClickListener { chooseFile(pickBios, "*/*") }
-        content.addView(bios, buttonLp())
-
-        status = label("", 13f, 0xFFB8C7D9.toInt())
-        status.setPadding(16, 18, 16, 18)
-        status.setBackgroundColor(Color.rgb(15, 23, 36))
-        val statusLp = lp(-1, -2); statusLp.setMargins(0, 22, 0, 0)
-        content.addView(status, statusLp)
-
-        val note = label("EARLY DEVELOPMENT BUILD\nThe Android shell is being prepared. Game execution is not enabled until the real Libretro core and frontend are integrated.", 12f, 0xFF8291A6.toInt())
-        note.gravity = Gravity.CENTER
-        note.setPadding(10, 28, 10, 12)
-        content.addView(note, lp(-1, -2))
-
-        scroll.addView(content)
-        page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        page.addView(status, LinearLayout.LayoutParams(-1, -2))
         setContentView(page)
-        refreshStatus()
+        prepareCore()
+        handler.post(frameTask)
     }
 
-    private fun refreshStatus() {
-        val native = if (EmulatorBridge.isNativeAvailable()) {
-            try { EmulatorBridge.nativeVersion() + "\n" + EmulatorBridge.coreStatus() }
-            catch (_: Throwable) { "Native bridge loaded; core not integrated." }
-        } else "Native bridge unavailable."
-        status.text = "SYSTEM STATUS\n$native\n\nPS1 CORE: NOT INTEGRATED"
+    private fun prepareCore() {
+        val root = File(filesDir, "nexus").apply { mkdirs() }
+        val system = File(root, "system").apply { mkdirs() }
+        val saves = File(root, "saves").apply { mkdirs() }
+        val coreFile = File(applicationInfo.nativeLibraryDir, "libpcsx_rearmed_libretro.so")
+        if (!coreFile.exists()) {
+            status.text = "PCSX-ReARMed core is not packaged yet. Waiting for the Android ARM64 core build."
+            return
+        }
+        val loaded = EmulatorBridge.nativeLoadCore(coreFile.absolutePath, system.absolutePath, saves.absolutePath)
+        status.text = if (loaded) "CORE READY\n${EmulatorBridge.coreStatus()}\nImport a PS1 game you own." else "CORE ERROR\n${EmulatorBridge.coreStatus()}"
     }
 
-    private fun chooseFile(code: Int, mime: String) {
+    private fun chooseFile(code: Int) {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
-            type = mime
+            type = "*/*"
         }
         startActivityForResult(intent, code)
     }
 
-    @Deprecated("Handled for compatibility with the initial project shell")
+    @Deprecated("Handled for compatibility with the project shell")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode != RESULT_OK) return
-        val uri: Uri = data?.data ?: return
-        contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        status.text = when (requestCode) {
-            pickGame -> "GAME SELECTED\n$uri\n\nImport UI is ready; launching is pending Libretro integration."
-            pickBios -> "BIOS SELECTED\n$uri\n\nBIOS access is saved; core validation is pending."
-            else -> status.text
+        val uri = data?.data ?: return
+        try {
+            val root = File(filesDir, "nexus")
+            val targetDir = if (requestCode == pickBios) File(root, "system") else File(root, "games")
+            targetDir.mkdirs()
+            val displayName = queryName(uri).substringAfterLast('/').replace(Regex("[^A-Za-z0-9._-]"), "_")
+            val output = File(targetDir, displayName.ifBlank { if (requestCode == pickBios) "bios.bin" else "game.bin" })
+            contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(output).use { out -> input.copyTo(out) }
+            } ?: throw IllegalStateException("Could not open selected file")
+
+            if (requestCode == pickBios) {
+                status.text = "BIOS IMPORTED\n${output.name}\nRestart the core to use the new BIOS."
+            } else {
+                val loaded = EmulatorBridge.nativeLoadGame(output.absolutePath)
+                gameReady = loaded
+                status.text = if (loaded) "GAME LOADED\n${output.name}\n${EmulatorBridge.coreStatus()}" else "GAME ERROR\n${EmulatorBridge.coreStatus()}"
+            }
+        } catch (e: Exception) {
+            status.text = "IMPORT ERROR\n${e.message}"
         }
     }
 
-    private fun label(value: String, size: Float, color: Int, bold: Boolean = false) =
-        TextView(this).apply {
-            text = value; textSize = size; setTextColor(color)
-            if (bold) typeface = Typeface.DEFAULT_BOLD
+    private fun queryName(uri: Uri): String {
+        var name = "imported.bin"
+        contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+            val index = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+            if (index >= 0 && cursor.moveToFirst()) name = cursor.getString(index) ?: name
         }
+        return name
+    }
 
     private fun actionButton(value: String) = Button(this).apply {
         text = value
         isAllCaps = false
-        textSize = 14f
+        textSize = 12f
         setTextColor(Color.WHITE)
         setBackgroundColor(Color.rgb(19, 75, 135))
     }
 
-    private fun lp(w: Int, h: Int) = LinearLayout.LayoutParams(w, h)
-    private fun buttonLp() = lp(-1, -2).apply { setMargins(0, 12, 0, 0) }
+    override fun surfaceCreated(holder: SurfaceHolder) {
+        EmulatorBridge.nativeSetSurface(holder.surface)
+    }
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        EmulatorBridge.nativeSetSurface(holder.surface)
+    }
+    override fun surfaceDestroyed(holder: SurfaceHolder) {
+        EmulatorBridge.nativeSetSurface(null)
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(frameTask)
+        gameReady = false
+        EmulatorBridge.nativeStop()
+        super.onDestroy()
+    }
 }
