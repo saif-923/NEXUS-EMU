@@ -1,4 +1,4 @@
-name: NEXUS Android Build 44
+name: NEXUS Android Build 45
 
 on:
   push:
@@ -72,6 +72,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: NEXUS-EMU-build44-arm64
+          name: NEXUS-EMU-build45-arm64
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
