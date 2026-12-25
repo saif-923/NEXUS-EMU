@@ -95,7 +95,11 @@ std::atomic<uint64_t> badPitchFrameCount{0}, badBufferFormatCount{0}, badStrideC
 std::atomic<unsigned> lastVideoWidth{0}, lastVideoHeight{0}, lastVideoPitch{0};
 std::atomic<int> lastWindowWidth{0}, lastWindowHeight{0}, lastWindowFormat{0}, geometryResult{999};
 std::atomic<uint32_t> firstPixelSample{0}, centerPixelSample{0}, lastPixelSample{0};
-std::atomic<bool> pixelSamplesCaptured{false};
+std::atomic<uint64_t> nonBlackSourceFrames{0}, duplicateRedrawCount{0}, cachedFrameFailures{0};
+std::vector<uint8_t> cachedFrame;
+size_t cachedPitch = 0;
+unsigned cachedWidth = 0, cachedHeight = 0;
+retro_pixel_format cachedPixelFormat = RETRO_PIXEL_FORMAT_RGB565;
 unsigned videoWidth = 320, videoHeight = 240;
 retro_pixel_format pixelFormat = RETRO_PIXEL_FORMAT_XRGB8888;
 std::mutex stateMutex;
@@ -220,49 +224,13 @@ bool environment(unsigned cmd, void* data) {
     }
 }
 
-void videoRefresh(const void* data, unsigned width, unsigned height, size_t pitch) {
-    ++videoCallbackCount;
-    if (!data) { ++nullFrameCount; return; } // Libretro may request repeating the previous frame.
-    if (data == RETRO_HW_FRAME_BUFFER_VALID) { ++hwFrameCount; return; }
-    if (!windowHandle) { ++noWindowFrameCount; return; }
-    if (width == 0 || height == 0) { ++zeroSizeFrameCount; return; }
-
-    videoWidth = width; videoHeight = height;
-    lastVideoWidth.store(width); lastVideoHeight.store(height);
-    const size_t bytesPerPixel = pixelFormat == RETRO_PIXEL_FORMAT_RGB565 ? 2u : 4u;
-    if (pitch < static_cast<size_t>(width) * bytesPerPixel) {
-        ++badPitchFrameCount;
-        return;
-    }
-    lastVideoPitch.store(static_cast<unsigned>(pitch));
-
-    // Capture a few source pixels once, so diagnostics can tell whether the core
-    // is actually producing image data or only black/empty frames.
-    bool expected = false;
-    if (pixelSamplesCaptured.compare_exchange_strong(expected, true)) {
-        auto sample = [&](unsigned x, unsigned y) -> uint32_t {
-            const auto* row = static_cast<const uint8_t*>(data) + static_cast<size_t>(y) * pitch;
-            if (pixelFormat == RETRO_PIXEL_FORMAT_RGB565) {
-                uint16_t px = 0;
-                std::memcpy(&px, row + static_cast<size_t>(x) * 2, 2);
-                uint8_t r = static_cast<uint8_t>(((px >> 11) & 31) * 255 / 31);
-                uint8_t g = static_cast<uint8_t>(((px >> 5) & 63) * 255 / 63);
-                uint8_t b = static_cast<uint8_t>((px & 31) * 255 / 31);
-                return (uint32_t(r) << 16) | (uint32_t(g) << 8) | b;
-            }
-            uint32_t px = 0;
-            std::memcpy(&px, row + static_cast<size_t>(x) * 4, 4);
-            return px & 0x00FFFFFFu;
-        };
-        firstPixelSample.store(sample(0, 0));
-        centerPixelSample.store(sample(width / 2, height / 2));
-        lastPixelSample.store(sample(width - 1, height - 1));
-    }
-
+bool renderPixels(const uint8_t* source, unsigned width, unsigned height,
+                  size_t pitch, retro_pixel_format format) {
+    if (!source || !windowHandle) return false;
     ANativeWindow_Buffer buffer{};
     if (ANativeWindow_lock(windowHandle, &buffer, nullptr) != 0) {
         ++videoLockFailures;
-        return;
+        return false;
     }
     lastWindowWidth.store(buffer.width);
     lastWindowHeight.store(buffer.height);
@@ -270,42 +238,98 @@ void videoRefresh(const void* data, unsigned width, unsigned height, size_t pitc
     if (buffer.format != WINDOW_FORMAT_RGBA_8888) {
         ANativeWindow_unlockAndPost(windowHandle);
         ++badBufferFormatCount;
-        return;
+        return false;
     }
-    if (buffer.stride < buffer.width) {
+    if (buffer.stride < buffer.width || buffer.width <= 0 || buffer.height <= 0) {
         ANativeWindow_unlockAndPost(windowHandle);
         ++badStrideCount;
-        return;
+        return false;
     }
     auto* dst = static_cast<uint32_t*>(buffer.bits);
     const int dstW = buffer.width, dstH = buffer.height;
-    if (dstW <= 0 || dstH <= 0) {
-        ANativeWindow_unlockAndPost(windowHandle);
-        ++badStrideCount;
-        return;
-    }
     for (int y = 0; y < dstH; ++y) {
         unsigned sy = static_cast<unsigned>((uint64_t)y * height / dstH);
-        auto* srcRow = static_cast<const uint8_t*>(data) + sy * pitch;
+        const auto* srcRow = source + static_cast<size_t>(sy) * pitch;
         for (int x = 0; x < dstW; ++x) {
             unsigned sx = static_cast<unsigned>((uint64_t)x * width / dstW);
             uint8_t r=0,g=0,b=0;
-            if (pixelFormat == RETRO_PIXEL_FORMAT_RGB565) {
+            if (format == RETRO_PIXEL_FORMAT_RGB565) {
                 uint16_t px;
-                std::memcpy(&px, srcRow + sx * 2, 2);
+                std::memcpy(&px, srcRow + static_cast<size_t>(sx) * 2, 2);
                 r = static_cast<uint8_t>(((px >> 11) & 31) * 255 / 31);
                 g = static_cast<uint8_t>(((px >> 5) & 63) * 255 / 63);
                 b = static_cast<uint8_t>((px & 31) * 255 / 31);
             } else {
                 uint32_t px;
-                std::memcpy(&px, srcRow + sx * 4, 4);
+                std::memcpy(&px, srcRow + static_cast<size_t>(sx) * 4, 4);
                 r = (px >> 16) & 255; g = (px >> 8) & 255; b = px & 255;
             }
-            dst[y * buffer.stride + x] = 0xFF000000u | (uint32_t(r) << 16) | (uint32_t(g) << 8) | b;
+            // Android RGBA_8888 is byte-ordered R,G,B,A on little-endian ARM.
+            dst[y * buffer.stride + x] = uint32_t(r) | (uint32_t(g) << 8) |
+                                         (uint32_t(b) << 16) | 0xFF000000u;
         }
     }
     ANativeWindow_unlockAndPost(windowHandle);
     ++renderedFrameCount;
+    return true;
+}
+
+void videoRefresh(const void* data, unsigned width, unsigned height, size_t pitch) {
+    ++videoCallbackCount;
+    if (data == RETRO_HW_FRAME_BUFFER_VALID) { ++hwFrameCount; return; }
+    if (!data) {
+        ++nullFrameCount;
+        if (!cachedFrame.empty() &&
+            renderPixels(cachedFrame.data(), cachedWidth, cachedHeight, cachedPitch, cachedPixelFormat)) {
+            ++duplicateRedrawCount;
+        } else if (cachedFrame.empty()) {
+            ++cachedFrameFailures;
+        }
+        return;
+    }
+    if (!windowHandle) { ++noWindowFrameCount; return; }
+    if (width == 0 || height == 0) { ++zeroSizeFrameCount; return; }
+
+    const size_t bytesPerPixel = pixelFormat == RETRO_PIXEL_FORMAT_RGB565 ? 2u : 4u;
+    if (pitch < static_cast<size_t>(width) * bytesPerPixel ||
+        height > (64u * 1024u * 1024u) / pitch) {
+        ++badPitchFrameCount;
+        return;
+    }
+    videoWidth = width; videoHeight = height;
+    lastVideoWidth.store(width); lastVideoHeight.store(height);
+    lastVideoPitch.store(static_cast<unsigned>(pitch));
+
+    auto sample = [&](unsigned x, unsigned y) -> uint32_t {
+        const auto* row = static_cast<const uint8_t*>(data) + static_cast<size_t>(y) * pitch;
+        if (pixelFormat == RETRO_PIXEL_FORMAT_RGB565) {
+            uint16_t px = 0;
+            std::memcpy(&px, row + static_cast<size_t>(x) * 2, 2);
+            uint8_t r = static_cast<uint8_t>(((px >> 11) & 31) * 255 / 31);
+            uint8_t g = static_cast<uint8_t>(((px >> 5) & 63) * 255 / 63);
+            uint8_t b = static_cast<uint8_t>((px & 31) * 255 / 31);
+            return (uint32_t(r) << 16) | (uint32_t(g) << 8) | b;
+        }
+        uint32_t px = 0;
+        std::memcpy(&px, row + static_cast<size_t>(x) * 4, 4);
+        return px & 0x00FFFFFFu;
+    };
+    const uint32_t first = sample(0, 0);
+    const uint32_t center = sample(width / 2, height / 2);
+    const uint32_t last = sample(width - 1, height - 1);
+    firstPixelSample.store(first);
+    centerPixelSample.store(center);
+    lastPixelSample.store(last);
+    if (first || center || last) ++nonBlackSourceFrames;
+
+    const size_t frameBytes = pitch * static_cast<size_t>(height);
+    cachedFrame.assign(static_cast<const uint8_t*>(data),
+                       static_cast<const uint8_t*>(data) + frameBytes);
+    cachedPitch = pitch;
+    cachedWidth = width;
+    cachedHeight = height;
+    cachedPixelFormat = pixelFormat;
+    renderPixels(cachedFrame.data(), cachedWidth, cachedHeight, cachedPitch, cachedPixelFormat);
 }
 void audioSample(int16_t, int16_t) {}
 size_t audioBatch(const int16_t*, size_t frames) { return frames; }
@@ -437,6 +461,9 @@ Java_com_nexus_emu_EmulatorBridge_nativeDiagnostics(JNIEnv* env, jobject) {
     out << "Rendered frames: " << renderedFrameCount.load() << "\n";
     out << "Video lock failures: " << videoLockFailures.load() << "\n";
     out << "Null/duplicate frames: " << nullFrameCount.load() << "\n";
+    out << "Duplicate frames redrawn: " << duplicateRedrawCount.load() << "\n";
+    out << "Duplicate redraws without cached frame: " << cachedFrameFailures.load() << "\n";
+    out << "Non-black source sample frames: " << nonBlackSourceFrames.load() << "\n";
     out << "Hardware-frame callbacks: " << hwFrameCount.load() << "\n";
     out << "Callbacks without Surface: " << noWindowFrameCount.load() << "\n";
     out << "Zero-size frames: " << zeroSizeFrameCount.load() << "\n";
@@ -446,7 +473,7 @@ Java_com_nexus_emu_EmulatorBridge_nativeDiagnostics(JNIEnv* env, jobject) {
     out << "Last video: " << lastVideoWidth.load() << "x" << lastVideoHeight.load() << " pitch=" << lastVideoPitch.load() << "\n";
     out << "Android Surface: " << lastWindowWidth.load() << "x" << lastWindowHeight.load()
         << " format=" << lastWindowFormat.load() << " geometryResult=" << geometryResult.load() << "\n";
-    out << "Source RGB samples: " << std::hex << firstPixelSample.load() << ", "
+    out << "Latest source RGB samples: " << std::hex << firstPixelSample.load() << ", "
         << centerPixelSample.load() << ", " << lastPixelSample.load() << std::dec << "\n";
     if (!coreLogMessage.empty()) out << "PCSX-ReARMed log:\n" << coreLogMessage;
     else out << "PCSX-ReARMed log: (empty)\n";
