@@ -111,12 +111,12 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         save.setOnClickListener {
             stateFile.parentFile?.mkdirs()
             val saved = EmulatorBridge.nativeSaveState(stateFile.absolutePath)
-            status.text = if (saved) "STATE SAVED\\nSlot 1" else "SAVE FAILED\\n${EmulatorBridge.coreStatus()}"
+            status.text = if (saved) "STATE SAVED\nSlot 1" else "SAVE FAILED\n${EmulatorBridge.coreStatus()}"
         }
         val load = actionButton("LOAD STATE")
         load.setOnClickListener {
             val loaded = EmulatorBridge.nativeLoadState(stateFile.absolutePath)
-            status.text = if (loaded) "STATE LOADED\\nSlot 1" else "LOAD FAILED\\n${EmulatorBridge.coreStatus()}"
+            status.text = if (loaded) "STATE LOADED\nSlot 1" else "LOAD FAILED\n${EmulatorBridge.coreStatus()}"
         }
         stateRow.addView(save, LinearLayout.LayoutParams(0, -2, 1f))
         stateRow.addView(load, LinearLayout.LayoutParams(0, -2, 1f))
@@ -128,10 +128,10 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             val games = File(root, "games")
             val report = buildString {
                 append(EmulatorBridge.nativeDiagnostics())
-                append("\\nBIOS FILES:\\n")
-                append(system.listFiles()?.joinToString("\\n") { "${it.name} (${it.length()} bytes)" } ?: "(none)")
-                append("\\nGAME FILES:\\n")
-                append(games.listFiles()?.joinToString("\\n") { "${it.name} (${it.length()} bytes)" } ?: "(none)")
+                append("\nBIOS FILES:\n")
+                append(system.listFiles()?.joinToString("\n") { "${it.name} (${it.length()} bytes)" } ?: "(none)")
+                append("\nGAME FILES:\n")
+                append(games.listFiles()?.joinToString("\n") { "${it.name} (${it.length()} bytes)" } ?: "(none)")
             }
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             clipboard.setPrimaryClip(ClipData.newPlainText("NEXUS diagnostics", report))
@@ -241,7 +241,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         gameReady = false
         val loaded = EmulatorBridge.nativeLoadCore(path, system.absolutePath, saves.absolutePath)
         if (!loaded) {
-            status.text = "CORE RELOAD FAILED\\n${EmulatorBridge.coreStatus()}"
+            status.text = "CORE RELOAD FAILED\n${EmulatorBridge.coreStatus()}"
         }
         return loaded
     }
