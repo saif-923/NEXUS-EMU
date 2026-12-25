@@ -8,5 +8,6 @@ object EmulatorBridge {
     external fun nativeLoadGame(path: String): Boolean
     external fun nativeRunFrame()
     external fun nativeSetSurface(surface: android.view.Surface?)
+    external fun nativeSetButton(button: Int, pressed: Boolean)
     external fun nativeStop()
 }
