@@ -88,8 +88,61 @@ bool environment(unsigned cmd, void* data) {
         case RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY:
             *static_cast<const char**>(data) = savePath.c_str();
             return true;
-        case RETRO_ENVIRONMENT_GET_VARIABLE:
-            return false;
+        case RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION: {
+            *static_cast<unsigned*>(data) = 2;
+            return true;
+        }
+        case RETRO_ENVIRONMENT_GET_VARIABLE: {
+            if (!data) return true;
+            auto* variable = static_cast<retro_variable*>(data);
+            if (!variable->key) {
+                variable->value = nullptr;
+                return true;
+            }
+            // NEXUS currently exposes safe upstream defaults. In particular,
+            // "auto" makes PCSX-ReARMed scan the imported system directory
+            // for supported PlayStation BIOS images during core startup.
+            struct DefaultOption { const char* key; const char* value; };
+            static const DefaultOption defaults[] = {
+                {"pcsx_rearmed_bios", "auto"},
+                {"pcsx_rearmed_region", "auto"},
+                {"pcsx_rearmed_show_bios_bootlogo", "disabled"},
+                {"pcsx_rearmed_rgb32_output", "disabled"},
+                {"pcsx_rearmed_memcard1", "libretro"},
+                {"pcsx_rearmed_memcard2", "shared"},
+                {"pcsx_rearmed_multitap", "disabled"},
+                {"pcsx_rearmed_frameskip_type", "disabled"},
+                {"pcsx_rearmed_frameskip_threshold", "33"},
+                {"pcsx_rearmed_frameskip_interval", "3"},
+                {"pcsx_rearmed_negcon_deadzone", "0"},
+                {"pcsx_rearmed_negcon_response", "linear"},
+                {"pcsx_rearmed_analog_axis_modifier", "square"}
+            };
+            variable->value = nullptr;
+            for (const auto& option : defaults) {
+                if (std::strcmp(variable->key, option.key) == 0) {
+                    variable->value = option.value;
+                    break;
+                }
+            }
+            return true;
+        }
+        case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE:
+            if (data) *static_cast<bool*>(data) = false;
+            return true;
+        case RETRO_ENVIRONMENT_SET_VARIABLES:
+        case RETRO_ENVIRONMENT_SET_CORE_OPTIONS:
+        case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_INTL:
+        case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2:
+        case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2_INTL:
+        case RETRO_ENVIRONMENT_SET_CONTROLLER_INFO:
+        case RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS:
+        case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_UPDATE_DISPLAY_CALLBACK:
+        case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY:
+        case RETRO_ENVIRONMENT_SET_MINIMUM_AUDIO_LATENCY:
+            // Registration is acknowledged; the initial frontend intentionally
+            // uses fixed defaults until a native settings screen is added.
+            return true;
         case RETRO_ENVIRONMENT_GET_CAN_DUPE:
             *static_cast<bool*>(data) = true;
             return true;
