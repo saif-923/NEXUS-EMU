@@ -38,18 +38,17 @@ jobs:
           set -euxo pipefail
           git clone --depth 1 --recurse-submodules https://github.com/libretro/pcsx_rearmed.git third_party/pcsx_rearmed
           NDK="$ANDROID_SDK_ROOT/ndk/27.2.12479018"
-          TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          export CC="$TOOLCHAIN/aarch64-linux-android24-clang"
-          export CXX="$TOOLCHAIN/aarch64-linux-android24-clang++"
-          export AR="$TOOLCHAIN/llvm-ar"
-          export AS="$TOOLCHAIN/llvm-as"
-          export RANLIB="$TOOLCHAIN/llvm-ranlib"
-          export STRIP="$TOOLCHAIN/llvm-strip"
           cd third_party/pcsx_rearmed
-          make -f Makefile.libretro platform=unix ARCH=aarch64 DYNAREC=ari64 BUILTIN_GPU=neon HAVE_NEON=1 HAVE_NEON_ASM=1 THREAD_RENDERING=0 USE_ASYNC_CDROM=0 USE_ASYNC_GPU=0 USE_ASYNC_SPU=0
-          test -s pcsx_rearmed_libretro.so
+          cat > ci-Application.mk <<'EOF'
+          APP_ABI := arm64-v8a
+          APP_PLATFORM := android-24
+          APP_OPTIM := release
+          APP_STL := c++_static
+          EOF
+          "$NDK/ndk-build" NDK_PROJECT_PATH="$PWD" APP_BUILD_SCRIPT="$PWD/jni/Android.mk" NDK_APPLICATION_MK="$PWD/ci-Application.mk" NDK_OUT="$PWD/obj" NDK_LIBS_OUT="$PWD/libs" -j2
+          test -s libs/arm64-v8a/libretro.so
           mkdir -p ../../app/src/main/jniLibs/arm64-v8a ../../app/src/main/assets/licenses
-          cp pcsx_rearmed_libretro.so ../../app/src/main/jniLibs/arm64-v8a/libpcsx_rearmed_libretro.so
+          cp libs/arm64-v8a/libretro.so ../../app/src/main/jniLibs/arm64-v8a/libpcsx_rearmed_libretro.so
           cp COPYING ../../app/src/main/assets/licenses/PCSX-ReARMed-COPYING.txt
           cd ../..
           file app/src/main/jniLibs/arm64-v8a/libpcsx_rearmed_libretro.so
