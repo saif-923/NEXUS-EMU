@@ -13,10 +13,10 @@ NEXUS EMU is an early native Android frontend for the PlayStation 1, using the P
 
 ## First-run instructions
 
-1. Install the debug APK from the GitHub Actions artifact named `NEXUS-EMU-debug-arm64`.
+1. Install the debug APK from the GitHub Actions artifact named `NEXUS-EMU-build45-arm64`.
 2. Open NEXUS EMU and choose **IMPORT BIOS** to select a BIOS file you are legally entitled to use.
 3. Choose **IMPORT GAME** to import a game image you are legally entitled to use.
-4. For a multi-file disc image, select its `.cue` file and all referenced `.bin` files together in the file picker. Single-file images are easier for the first test.
+4. For a multi-file disc image, select its `.cue` file and every referenced track file together. If you select a `.bin` alone, NEXUS also searches the imported game folder for a matching CUE descriptor and checks its referenced tracks.
 5. Use the on-screen controller to test input.
 
 Imported files are copied into the app's private storage under `files/nexus/`.
