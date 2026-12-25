@@ -11,8 +11,8 @@ android {
         applicationId = "com.nexus.emu"
         minSdk = 26
         targetSdk = 35
-        versionCode = 39
-        versionName = "0.1.0-build39"
+        versionCode = 40
+        versionName = "0.1.0-build40"
         ndk { abiFilters += "arm64-v8a" }
         externalNativeBuild { cmake { cppFlags += "-std=c++17" } }
     }
