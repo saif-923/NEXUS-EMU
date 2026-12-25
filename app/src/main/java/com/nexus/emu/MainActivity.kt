@@ -281,10 +281,30 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     private fun findMatchingCue(bin: File): File? {
         val parent = bin.parentFile ?: return null
-        val expectedName = bin.nameWithoutExtension + ".cue"
-        return parent.listFiles()?.firstOrNull {
-            it.isFile && it.extension.equals("cue", true) &&
-                it.name.equals(expectedName, ignoreCase = true)
+        val cueFiles = parent.listFiles()?.filter {
+            it.isFile && it.extension.equals("cue", true)
+        } ?: return null
+
+        // First use the conventional same-basename pair.
+        val sameName = cueFiles.firstOrNull {
+            it.nameWithoutExtension.equals(bin.nameWithoutExtension, ignoreCase = true)
+        }
+        if (sameName != null) return sameName
+
+        // Disc dumps sometimes give the CUE and BIN different names.
+        // Match the selected BIN against every FILE entry in each CUE.
+        val fileLine = Regex("""(?im)^\\s*FILE\\s+(?:"([^"]+)"|(\\S+))""")
+        return cueFiles.firstOrNull { cue ->
+            val cueText = try {
+                cue.readText(Charsets.ISO_8859_1)
+            } catch (_: Exception) {
+                return@firstOrNull false
+            }
+            fileLine.findAll(cueText).any { match ->
+                val referenced = match.groups[1]?.value ?: match.groups[2]?.value.orEmpty()
+                referenced.substringAfterLast('/').substringAfterLast('\\\\')
+                    .equals(bin.name, ignoreCase = true)
+            }
         }
     }
 
