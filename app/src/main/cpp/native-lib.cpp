@@ -89,8 +89,13 @@ void coreLog(enum retro_log_level level, const char* format, ...) {
 bool gameLoaded = false;
 bool coreInitialized = false;
 std::atomic<uint16_t> pressedButtons{0};
-std::atomic<uint64_t> runFrameCount{0}, videoCallbackCount{0}, renderedFrameCount{0}, videoLockFailures{0}, invalidVideoFrames{0};
+std::atomic<uint64_t> runFrameCount{0}, videoCallbackCount{0}, renderedFrameCount{0}, videoLockFailures{0};
+std::atomic<uint64_t> nullFrameCount{0}, hwFrameCount{0}, noWindowFrameCount{0}, zeroSizeFrameCount{0};
+std::atomic<uint64_t> badPitchFrameCount{0}, badBufferFormatCount{0}, badStrideCount{0};
 std::atomic<unsigned> lastVideoWidth{0}, lastVideoHeight{0}, lastVideoPitch{0};
+std::atomic<int> lastWindowWidth{0}, lastWindowHeight{0}, lastWindowFormat{0}, geometryResult{999};
+std::atomic<uint32_t> firstPixelSample{0}, centerPixelSample{0}, lastPixelSample{0};
+std::atomic<bool> pixelSamplesCaptured{false};
 unsigned videoWidth = 320, videoHeight = 240;
 retro_pixel_format pixelFormat = RETRO_PIXEL_FORMAT_XRGB8888;
 std::mutex stateMutex;
@@ -217,30 +222,68 @@ bool environment(unsigned cmd, void* data) {
 
 void videoRefresh(const void* data, unsigned width, unsigned height, size_t pitch) {
     ++videoCallbackCount;
-    if (!data || data == RETRO_HW_FRAME_BUFFER_VALID || !windowHandle || width == 0 || height == 0) {
-        ++invalidVideoFrames;
-        return;
-    }
+    if (!data) { ++nullFrameCount; return; } // Libretro may request repeating the previous frame.
+    if (data == RETRO_HW_FRAME_BUFFER_VALID) { ++hwFrameCount; return; }
+    if (!windowHandle) { ++noWindowFrameCount; return; }
+    if (width == 0 || height == 0) { ++zeroSizeFrameCount; return; }
+
     videoWidth = width; videoHeight = height;
     lastVideoWidth.store(width); lastVideoHeight.store(height);
     const size_t bytesPerPixel = pixelFormat == RETRO_PIXEL_FORMAT_RGB565 ? 2u : 4u;
     if (pitch < static_cast<size_t>(width) * bytesPerPixel) {
-        ++invalidVideoFrames;
+        ++badPitchFrameCount;
         return;
     }
     lastVideoPitch.store(static_cast<unsigned>(pitch));
-    ANativeWindow_Buffer buffer;
+
+    // Capture a few source pixels once, so diagnostics can tell whether the core
+    // is actually producing image data or only black/empty frames.
+    bool expected = false;
+    if (pixelSamplesCaptured.compare_exchange_strong(expected, true)) {
+        auto sample = [&](unsigned x, unsigned y) -> uint32_t {
+            const auto* row = static_cast<const uint8_t*>(data) + static_cast<size_t>(y) * pitch;
+            if (pixelFormat == RETRO_PIXEL_FORMAT_RGB565) {
+                uint16_t px = 0;
+                std::memcpy(&px, row + static_cast<size_t>(x) * 2, 2);
+                uint8_t r = static_cast<uint8_t>(((px >> 11) & 31) * 255 / 31);
+                uint8_t g = static_cast<uint8_t>(((px >> 5) & 63) * 255 / 63);
+                uint8_t b = static_cast<uint8_t>((px & 31) * 255 / 31);
+                return (uint32_t(r) << 16) | (uint32_t(g) << 8) | b;
+            }
+            uint32_t px = 0;
+            std::memcpy(&px, row + static_cast<size_t>(x) * 4, 4);
+            return px & 0x00FFFFFFu;
+        };
+        firstPixelSample.store(sample(0, 0));
+        centerPixelSample.store(sample(width / 2, height / 2));
+        lastPixelSample.store(sample(width - 1, height - 1));
+    }
+
+    ANativeWindow_Buffer buffer{};
     if (ANativeWindow_lock(windowHandle, &buffer, nullptr) != 0) {
         ++videoLockFailures;
         return;
     }
-    if (buffer.format != WINDOW_FORMAT_RGBA_8888 || buffer.stride < buffer.width) {
+    lastWindowWidth.store(buffer.width);
+    lastWindowHeight.store(buffer.height);
+    lastWindowFormat.store(buffer.format);
+    if (buffer.format != WINDOW_FORMAT_RGBA_8888) {
         ANativeWindow_unlockAndPost(windowHandle);
-        ++invalidVideoFrames;
+        ++badBufferFormatCount;
+        return;
+    }
+    if (buffer.stride < buffer.width) {
+        ANativeWindow_unlockAndPost(windowHandle);
+        ++badStrideCount;
         return;
     }
     auto* dst = static_cast<uint32_t*>(buffer.bits);
     const int dstW = buffer.width, dstH = buffer.height;
+    if (dstW <= 0 || dstH <= 0) {
+        ANativeWindow_unlockAndPost(windowHandle);
+        ++badStrideCount;
+        return;
+    }
     for (int y = 0; y < dstH; ++y) {
         unsigned sy = static_cast<unsigned>((uint64_t)y * height / dstH);
         auto* srcRow = static_cast<const uint8_t*>(data) + sy * pitch;
@@ -393,8 +436,18 @@ Java_com_nexus_emu_EmulatorBridge_nativeDiagnostics(JNIEnv* env, jobject) {
     out << "Video callbacks: " << videoCallbackCount.load() << "\n";
     out << "Rendered frames: " << renderedFrameCount.load() << "\n";
     out << "Video lock failures: " << videoLockFailures.load() << "\n";
-    out << "Invalid/empty video frames: " << invalidVideoFrames.load() << "\n";
+    out << "Null/duplicate frames: " << nullFrameCount.load() << "\n";
+    out << "Hardware-frame callbacks: " << hwFrameCount.load() << "\n";
+    out << "Callbacks without Surface: " << noWindowFrameCount.load() << "\n";
+    out << "Zero-size frames: " << zeroSizeFrameCount.load() << "\n";
+    out << "Bad source pitch: " << badPitchFrameCount.load() << "\n";
+    out << "Bad Android buffer format: " << badBufferFormatCount.load() << "\n";
+    out << "Bad Android buffer stride/size: " << badStrideCount.load() << "\n";
     out << "Last video: " << lastVideoWidth.load() << "x" << lastVideoHeight.load() << " pitch=" << lastVideoPitch.load() << "\n";
+    out << "Android Surface: " << lastWindowWidth.load() << "x" << lastWindowHeight.load()
+        << " format=" << lastWindowFormat.load() << " geometryResult=" << geometryResult.load() << "\n";
+    out << "Source RGB samples: " << std::hex << firstPixelSample.load() << ", "
+        << centerPixelSample.load() << ", " << lastPixelSample.load() << std::dec << "\n";
     if (!coreLogMessage.empty()) out << "PCSX-ReARMed log:\n" << coreLogMessage;
     else out << "PCSX-ReARMed log: (empty)\n";
     return env->NewStringUTF(out.str().c_str());
@@ -412,7 +465,7 @@ Java_com_nexus_emu_EmulatorBridge_nativeSetSurface(JNIEnv* env, jobject, jobject
     if (windowHandle) { ANativeWindow_release(windowHandle); windowHandle = nullptr; }
     if (surface) {
         windowHandle = ANativeWindow_fromSurface(env, surface);
-        if (windowHandle) ANativeWindow_setBuffersGeometry(windowHandle, 0, 0, WINDOW_FORMAT_RGBA_8888);
+        if (windowHandle) geometryResult.store(ANativeWindow_setBuffersGeometry(windowHandle, 0, 0, WINDOW_FORMAT_RGBA_8888));
     }
 }
 
