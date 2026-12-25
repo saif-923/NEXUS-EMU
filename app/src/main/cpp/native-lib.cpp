@@ -14,6 +14,7 @@ void* core = nullptr;
 ANativeWindow* windowHandle = nullptr;
 std::string systemPath, savePath, lastError = "Core not loaded";
 bool gameLoaded = false;
+bool coreInitialized = false;
 std::atomic<uint16_t> pressedButtons{0};
 unsigned videoWidth = 320, videoHeight = 240;
 retro_pixel_format pixelFormat = RETRO_PIXEL_FORMAT_XRGB8888;
@@ -117,7 +118,8 @@ template<typename T> bool symbol(T& out, const char* name) {
 void closeCore() {
     if (gameLoaded && unloadGame) unloadGame();
     gameLoaded = false;
-    if (core && deinitCore) deinitCore();
+    if (coreInitialized && deinitCore) deinitCore();
+    coreInitialized = false;
     if (core) dlclose(core);
     core = nullptr;
 }
@@ -164,6 +166,7 @@ Java_com_nexus_emu_EmulatorBridge_nativeLoadCore(JNIEnv* env, jobject, jstring p
     setVideo(videoRefresh); setAudio(audioSample); setAudioBatch(audioBatch);
     setInputPoll(inputPoll); setInputState(inputState);
     initCore();
+    coreInitialized = true;
     retro_system_info info{};
     getSystemInfo(&info);
     lastError = std::string("Core ready: ") + (info.library_name ? info.library_name : "Libretro") +
@@ -206,13 +209,16 @@ Java_com_nexus_emu_EmulatorBridge_nativeStop(JNIEnv*, jobject) {
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_nexus_emu_EmulatorBridge_nativeSetButton(JNIEnv*, jobject, jint button, jboolean pressed) {
-    static const unsigned mapping[8] = {
+    static const unsigned mapping[14] = {
         RETRO_DEVICE_ID_JOYPAD_LEFT, RETRO_DEVICE_ID_JOYPAD_UP,
         RETRO_DEVICE_ID_JOYPAD_DOWN, RETRO_DEVICE_ID_JOYPAD_RIGHT,
+        RETRO_DEVICE_ID_JOYPAD_SELECT, RETRO_DEVICE_ID_JOYPAD_START,
+        RETRO_DEVICE_ID_JOYPAD_L1, RETRO_DEVICE_ID_JOYPAD_L2,
         RETRO_DEVICE_ID_JOYPAD_X, RETRO_DEVICE_ID_JOYPAD_A,
-        RETRO_DEVICE_ID_JOYPAD_B, RETRO_DEVICE_ID_JOYPAD_Y
+        RETRO_DEVICE_ID_JOYPAD_B, RETRO_DEVICE_ID_JOYPAD_Y,
+        RETRO_DEVICE_ID_JOYPAD_R1, RETRO_DEVICE_ID_JOYPAD_R2
     };
-    if (button < 0 || button >= 8) return;
+    if (button < 0 || button >= 14) return;
     uint16_t mask = static_cast<uint16_t>(1u << mapping[button]);
     if (pressed) pressedButtons.fetch_or(mask);
     else pressedButtons.fetch_and(static_cast<uint16_t>(~mask));
