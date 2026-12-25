@@ -57,30 +57,38 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         page.addView(brand, LinearLayout.LayoutParams(-1, -2))
 
         screen = SurfaceView(this)
+        screen.keepScreenOn = true
         screen.holder.addCallback(this)
         screen.setBackgroundColor(Color.BLACK)
         val screenLp = LinearLayout.LayoutParams(-1, 0, 1f)
         screenLp.setMargins(0, 16, 0, 12)
         page.addView(screen, screenLp)
 
-        val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        listOf("◀", "▲", "▼", "▶", "□", "×", "○", "△").forEachIndexed { index, symbol ->
-            val b = Button(this).apply {
-                text = symbol
-                textSize = 14f
-                setTextColor(Color.WHITE)
-                setBackgroundColor(Color.rgb(18, 55, 92))
-                setOnTouchListener { _, event ->
-                    val down = event.action == MotionEvent.ACTION_DOWN || event.action == MotionEvent.ACTION_MOVE
-                    val up = event.action == MotionEvent.ACTION_UP || event.action == MotionEvent.ACTION_CANCEL
-                    if (down) EmulatorBridge.nativeSetButton(index, true)
-                    if (up) EmulatorBridge.nativeSetButton(index, false)
-                    true
+        val controlPanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
+        val buttonLabels = listOf("◀", "▲", "▼", "▶", "SELECT", "START", "L1", "L2", "□", "×", "○", "△", "R1", "R2")
+        buttonLabels.chunked(7).forEach { rowLabels ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+            rowLabels.forEach { symbol ->
+                val index = buttonLabels.indexOf(symbol)
+                val b = Button(this).apply {
+                    text = symbol
+                    textSize = if (symbol.length > 1) 9f else 15f
+                    isAllCaps = false
+                    setTextColor(Color.WHITE)
+                    setBackgroundColor(Color.rgb(18, 55, 92))
+                    setOnTouchListener { _, event ->
+                        val down = event.action == MotionEvent.ACTION_DOWN || event.action == MotionEvent.ACTION_MOVE
+                        val up = event.action == MotionEvent.ACTION_UP || event.action == MotionEvent.ACTION_CANCEL
+                        if (down) EmulatorBridge.nativeSetButton(index, true)
+                        if (up) EmulatorBridge.nativeSetButton(index, false)
+                        true
+                    }
                 }
+                row.addView(b, LinearLayout.LayoutParams(0, 42, 1f).apply { setMargins(2, 1, 2, 1) })
             }
-            controls.addView(b, LinearLayout.LayoutParams(0, 54, 1f).apply { setMargins(2, 0, 2, 0) })
+            controlPanel.addView(row, LinearLayout.LayoutParams(-1, -2))
         }
-        page.addView(controls, LinearLayout.LayoutParams(-1, -2))
+        page.addView(controlPanel, LinearLayout.LayoutParams(-1, -2))
 
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val game = actionButton("IMPORT GAME")
