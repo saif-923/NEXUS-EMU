@@ -19,21 +19,33 @@ unsigned videoWidth = 320, videoHeight = 240;
 retro_pixel_format pixelFormat = RETRO_PIXEL_FORMAT_XRGB8888;
 std::mutex stateMutex;
 
-#define CORE_FN(name, type) type name = nullptr
-CORE_FN(apiVersion, unsigned (*)());
-CORE_FN(setEnvironment, void (*)(retro_environment_t));
-CORE_FN(setVideo, void (*)(retro_video_refresh_t));
-CORE_FN(setAudio, void (*)(retro_audio_sample_t));
-CORE_FN(setAudioBatch, void (*)(retro_audio_sample_batch_t));
-CORE_FN(setInputPoll, void (*)(retro_input_poll_t));
-CORE_FN(setInputState, void (*)(retro_input_state_t));
-CORE_FN(initCore, void (*)());
-CORE_FN(deinitCore, void (*)());
-CORE_FN(getSystemInfo, void (*)(retro_system_info*));
-CORE_FN(loadGame, bool (*)(const retro_game_info*));
-CORE_FN(unloadGame, void (*)());
-CORE_FN(runFrame, void (*)());
+using ApiVersionFn = unsigned (*)();
+using SetEnvironmentFn = void (*)(retro_environment_t);
+using SetVideoFn = void (*)(retro_video_refresh_t);
+using SetAudioFn = void (*)(retro_audio_sample_t);
+using SetAudioBatchFn = void (*)(retro_audio_sample_batch_t);
+using SetInputPollFn = void (*)(retro_input_poll_t);
+using SetInputStateFn = void (*)(retro_input_state_t);
+using InitCoreFn = void (*)();
+using DeinitCoreFn = void (*)();
+using GetSystemInfoFn = void (*)(retro_system_info*);
+using LoadGameFn = bool (*)(const retro_game_info*);
+using UnloadGameFn = void (*)();
+using RunFrameFn = void (*)();
 
+ApiVersionFn apiVersion = nullptr;
+SetEnvironmentFn setEnvironment = nullptr;
+SetVideoFn setVideo = nullptr;
+SetAudioFn setAudio = nullptr;
+SetAudioBatchFn setAudioBatch = nullptr;
+SetInputPollFn setInputPoll = nullptr;
+SetInputStateFn setInputState = nullptr;
+InitCoreFn initCore = nullptr;
+DeinitCoreFn deinitCore = nullptr;
+GetSystemInfoFn getSystemInfo = nullptr;
+LoadGameFn loadGame = nullptr;
+UnloadGameFn unloadGame = nullptr;
+RunFrameFn runFrame = nullptr;
 bool environment(unsigned cmd, void* data) {
     switch (cmd) {
         case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT: {
