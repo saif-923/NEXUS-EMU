@@ -9,5 +9,7 @@ object EmulatorBridge {
     external fun nativeRunFrame()
     external fun nativeSetSurface(surface: android.view.Surface?)
     external fun nativeSetButton(button: Int, pressed: Boolean)
+    external fun nativeSaveState(path: String): Boolean
+    external fun nativeLoadState(path: String): Boolean
     external fun nativeStop()
 }
