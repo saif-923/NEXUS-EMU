@@ -293,7 +293,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
         // Disc dumps sometimes give the CUE and BIN different names.
         // Match the selected BIN against every FILE entry in each CUE.
-        val fileLine = Regex("""(?im)^\\s*FILE\\s+(?:"([^"]+)"|(\\S+))""")
+        val fileLine = Regex("""(?im)^\s*FILE\s+(?:"([^"]+)"|(\S+))""")
         return cueFiles.firstOrNull { cue ->
             val cueText = try {
                 cue.readText(Charsets.ISO_8859_1)
@@ -302,7 +302,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             }
             fileLine.findAll(cueText).any { match ->
                 val referenced = match.groups[1]?.value ?: match.groups[2]?.value.orEmpty()
-                referenced.substringAfterLast('/').substringAfterLast('\\\\')
+                referenced.substringAfterLast('/').substringAfterLast('\\')
                     .equals(bin.name, ignoreCase = true)
             }
         }
