@@ -150,7 +150,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             targetDir.mkdirs()
             val copied = uris.map { uri ->
                 val rawName = queryName(uri)
-                val displayName = rawName.substringAfterLast('/').substringAfterLast('\\\\')
+                val displayName = rawName.substringAfterLast('/').substringAfterLast('\\')
                 val safeName = if (displayName.isBlank() || displayName == "." || displayName == "..") {
                     if (requestCode == pickBios) "bios.bin" else "game.bin"
                 } else displayName
