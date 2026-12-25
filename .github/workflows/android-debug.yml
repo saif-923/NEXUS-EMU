@@ -1,4 +1,4 @@
-name: NEXUS Android Debug Build
+name: NEXUS Android Build 38
 
 on:
   push:
