@@ -18,6 +18,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import java.io.File
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
 
 class MainActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var status: TextView
@@ -181,15 +182,28 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             }
 
             if (requestCode == pickBios) {
+                val validBios = copied.filter { looksLikePcsxBios(it) }
+                if (validBios.isEmpty()) {
+                    status.text = "BIOS COPIED, BUT NOT RECOGNIZED\nPCSX-ReARMed expects a valid BIOS image (512 KB or 4 MB) with a PlayStation BIOS header.\nFiles: ${copied.joinToString { "${it.name} (${it.length()} bytes)" }}"
+                    return
+                }
                 val loaded = reloadCore()
-                status.text = if (loaded) "BIOS IMPORTED\n${copied.joinToString { it.name }}\n${EmulatorBridge.coreStatus()}" else "BIOS COPIED\nCore restart failed: ${EmulatorBridge.coreStatus()}"
+                status.text = if (loaded) "BIOS HEADER CHECK PASSED\n${validBios.joinToString { it.name }}\nCore: ${EmulatorBridge.coreStatus()}" else "BIOS COPIED, CORE RELOAD FAILED\n${EmulatorBridge.coreStatus()}"
             } else {
                 val gameFile = copied.firstOrNull { it.extension.equals("cue", true) }
                     ?: copied.firstOrNull { it.extension.equals("chd", true) }
                     ?: copied.first()
+                if (gameFile.extension.equals("cue", true)) {
+                    val missing = cueTrackFilesMissing(gameFile)
+                    if (missing.isNotEmpty()) {
+                        gameReady = false
+                        status.text = "CUE TRACK FILES MISSING\n${missing.joinToString("\n")}\nImport the CUE and every referenced track file together."
+                        return
+                    }
+                }
                 val loaded = EmulatorBridge.nativeLoadGame(gameFile.absolutePath)
                 gameReady = loaded
-                status.text = if (loaded) "GAME LOADED\n${gameFile.name}\n${EmulatorBridge.coreStatus()}" else "GAME ERROR\n${EmulatorBridge.coreStatus()}\nFor multi-file games, select the CUE and its BIN files together."
+                status.text = if (loaded) "GAME LOADED\n${gameFile.name}\n${EmulatorBridge.coreStatus()}" else "GAME LOAD FAILED\n${EmulatorBridge.coreStatus()}\nImported: ${copied.joinToString { it.name }}"
             }
         } catch (e: Exception) {
             status.text = "IMPORT ERROR\n${e.message}"
@@ -209,6 +223,32 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             status.text = "CORE RELOAD FAILED\\n${EmulatorBridge.coreStatus()}"
         }
         return loaded
+    }
+
+    private fun looksLikePcsxBios(file: File): Boolean {
+        if (!file.isFile || (file.length() != 512L * 1024L && file.length() != 4L * 1024L * 1024L)) return false
+        return try {
+            RandomAccessFile(file, "r").use { input ->
+                val header = ByteArray(0x12c + 13)
+                input.readFully(header)
+                val signatureAtOne = header[1] == 0.toByte() &&
+                    header[2] == 0x08.toByte() && header[3] == 0x3c.toByte() &&
+                    header[4] == 0x3f.toByte()
+                val marker = "PS compatible".toByteArray(Charsets.US_ASCII)
+                val signatureAtMarker = marker.indices.all { header[0x12c + it] == marker[it] }
+                signatureAtOne || signatureAtMarker
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun cueTrackFilesMissing(cue: File): List<String> {
+        val text = try { cue.readText(Charsets.ISO_8859_1) } catch (_: Exception) { return listOf("Cannot read ${cue.name}") }
+        val fileLine = Regex("""(?im)^\\s*FILE\\s+(?:"([^"]+)"|(\\S+))""")
+        val referenced = fileLine.findAll(text).mapNotNull { it.groups[1]?.value ?: it.groups[2]?.value }.toList()
+        if (referenced.isEmpty()) return listOf("No FILE tracks found inside ${cue.name}")
+        return referenced.filter { !File(cue.parentFile, it).isFile }.distinct()
     }
 
     private fun queryName(uri: Uri): String {
