@@ -1,13 +1,12 @@
 package com.nexus.emu
 
 object EmulatorBridge {
-    private var available = false
-    init {
-        try { System.loadLibrary("nexus_native"); available = true }
-        catch (_: UnsatisfiedLinkError) { available = false }
-    }
-
-    fun isNativeAvailable(): Boolean = available
+    init { System.loadLibrary("nexus_native") }
     external fun nativeVersion(): String
     external fun coreStatus(): String
+    external fun nativeLoadCore(path: String, systemDir: String, saveDir: String): Boolean
+    external fun nativeLoadGame(path: String): Boolean
+    external fun nativeRunFrame()
+    external fun nativeSetSurface(surface: android.view.Surface?)
+    external fun nativeStop()
 }
